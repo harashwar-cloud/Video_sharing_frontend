@@ -71,6 +71,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   // isBuffering: only meaningful for drive/remote — never shown for local
   const [isBuffering, setIsBuffering] = useState(false);
   const [latencyText, setLatencyText] = useState('0ms');
+  const [localError, setLocalError] = useState<string | null>(null);
 
   const [showControls, setShowControls] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -277,6 +278,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     viewerReadySentRef.current = false;
     setAudioTracks([]);
     setShowAudioMenu(false);
+    setLocalError(null);
   }, [videoUrl]);
 
   // Drive loader overlay: only for drive/remote
@@ -444,6 +446,16 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   };
 
   const handleNativeError = () => {
+    const errorObj = videoRef.current?.error;
+    let message = "A media loading error occurred.";
+    if (errorObj) {
+      if (errorObj.code === 3) {
+        message = "Playback failed: The video is corrupted or uses codecs not supported by your browser.";
+      } else if (errorObj.code === 4) {
+        message = "Playback failed: This video format/codec is not supported by your browser (e.g. MKV files are not supported natively). Please convert the file to MP4 (H.264 + AAC).";
+      }
+    }
+    setLocalError(message);
     if (isAdmin && !isSyncingRef.current) {
       onPlaybackChange?.('ERROR', videoRef.current?.currentTime || 0);
     }
@@ -761,6 +773,21 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
             <span className="text-sm font-bold text-white">Host Stream Connection Error</span>
             <span className="text-xs text-slate-400 leading-relaxed">
               The host's player encountered a network or media loading error. Playback is paused.
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* ── Local Playback Error Overlay ─────────────────────────────────── */}
+      {localError && (
+        <div className="absolute inset-0 flex items-center justify-center bg-black/85 backdrop-blur-xs z-30 transition-opacity">
+          <div className="flex flex-col items-center gap-3 max-w-sm text-center p-6 bg-slate-900 border border-slate-800 rounded-3xl shadow-2xl">
+            <div className="w-12 h-12 rounded-full bg-red-500/10 border border-red-500/30 flex items-center justify-center text-red-400 animate-bounce">
+              <AlertTriangle className="w-6 h-6" />
+            </div>
+            <span className="text-sm font-bold text-red-400">Media Format Error</span>
+            <span className="text-xs text-slate-350 leading-relaxed">
+              {localError}
             </span>
           </div>
         </div>

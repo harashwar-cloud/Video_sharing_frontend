@@ -471,6 +471,20 @@ export const Room: React.FC = () => {
     const file = e.target.files?.[0];
     if (!file) return;
 
+    const ext = file.name.split('.').pop()?.toLowerCase();
+    if (ext === 'mkv' || ext === 'avi' || ext === 'mov') {
+      const proceed = window.confirm(
+        `Warning: You selected a .${ext} file ("${file.name}").\n\n` +
+        `Web browsers do not natively support playing .${ext} files. Other viewers in this watchroom will likely experience a black screen or playback errors.\n\n` +
+        `We strongly recommend converting this file to .mp4 (H.264 video + AAC audio) or .webm format.\n\n` +
+        `Do you want to proceed anyway?`
+      );
+      if (!proceed) {
+        if (e.target) e.target.value = "";
+        return;
+      }
+    }
+
     setIsProcessingHostFile(true);
     try {
       console.log("[Host Local File Selection] Reading file:", file.name);
@@ -547,6 +561,20 @@ export const Room: React.FC = () => {
     if (!file) {
       console.log("[Verification Debug] File selection cancelled or no file selected.");
       return;
+    }
+
+    const ext = file.name.split('.').pop()?.toLowerCase();
+    if (ext === 'mkv' || ext === 'avi' || ext === 'mov') {
+      const proceed = window.confirm(
+        `Warning: You selected a .${ext} file ("${file.name}").\n\n` +
+        `Web browsers do not natively support playing .${ext} files. You will likely experience a black screen or playback errors.\n\n` +
+        `We strongly recommend converting this file to .mp4 (H.264 video + AAC audio) or .webm format.\n\n` +
+        `Do you want to proceed anyway?`
+      );
+      if (!proceed) {
+        if (e.target) e.target.value = "";
+        return;
+      }
     }
     const vid = room?.currentVideo;
     if (!vid) {
