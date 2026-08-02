@@ -1,5 +1,5 @@
 import React, { useRef, useEffect, useState, useCallback } from 'react';
-import { Play, Pause, Volume2, VolumeX, Maximize, RefreshCw, AlertTriangle, Cloud, Users } from 'lucide-react';
+import { Play, Pause, Volume2, VolumeX, Maximize, RefreshCw, AlertTriangle, Cloud, Users, Headphones } from 'lucide-react';
 
 /**
  * videoSource controls all loading/buffering overlay behavior:
@@ -19,6 +19,14 @@ import { Play, Pause, Volume2, VolumeX, Maximize, RefreshCw, AlertTriangle, Clou
  *  'remote' — any other HTTP stream (same as 'drive' behavior)
  */
 export type VideoSource = 'local' | 'drive' | 'remote';
+
+export interface AudioTrackInfo {
+  id: string;
+  label: string;
+  language: string;
+  enabled: boolean;
+  index: number;
+}
 
 interface VideoPlayerProps {
   videoUrl: string;
@@ -71,6 +79,100 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
   const inactivityTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+
+  const [audioTracks, setAudioTracks] = useState<AudioTrackInfo[]>([]);
+  const [showAudioMenu, setShowAudioMenu] = useState(false);
+  const [hasAudioTrackSupport, setHasAudioTrackSupport] = useState(false);
+  const audioMenuRef = useRef<HTMLDivElement>(null);
+
+  const updateAudioTracks = useCallback(() => {
+    const video = videoRef.current;
+    if (!video) return;
+
+    const tracksList = (video as any).audioTracks;
+    if (tracksList) {
+      const tracks: AudioTrackInfo[] = [];
+      for (let i = 0; i < tracksList.length; i++) {
+        const t = tracksList[i];
+        tracks.push({
+          id: t.id || `track-${i}`,
+          label: t.label || `Track ${i + 1}`,
+          language: t.language || 'unknown',
+          enabled: t.enabled,
+          index: i
+        });
+      }
+      setAudioTracks(tracks);
+    } else {
+      setAudioTracks([]);
+    }
+  }, []);
+
+  // Check native audio tracks API support
+  useEffect(() => {
+    if (videoRef.current) {
+      setHasAudioTrackSupport(typeof (videoRef.current as any).audioTracks !== 'undefined');
+    } else {
+      const tempVideo = document.createElement('video');
+      setHasAudioTrackSupport(typeof (tempVideo as any).audioTracks !== 'undefined');
+    }
+  }, []);
+
+  // Listen for audio track updates
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+
+    const tracksList = (video as any).audioTracks;
+    if (tracksList) {
+      const handleTrackChange = () => {
+        updateAudioTracks();
+      };
+
+      tracksList.addEventListener('addtrack', handleTrackChange);
+      tracksList.addEventListener('removetrack', handleTrackChange);
+      tracksList.addEventListener('change', handleTrackChange);
+
+      // Initial read
+      updateAudioTracks();
+
+      return () => {
+        tracksList.removeEventListener('addtrack', handleTrackChange);
+        tracksList.removeEventListener('removetrack', handleTrackChange);
+        tracksList.removeEventListener('change', handleTrackChange);
+      };
+    }
+  }, [videoUrl, updateAudioTracks]);
+
+  // Close audio menu when clicking outside
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (audioMenuRef.current && !audioMenuRef.current.contains(event.target as Node)) {
+        setShowAudioMenu(false);
+      }
+    };
+
+    if (showAudioMenu) {
+      document.addEventListener('mousedown', handleClickOutside);
+    }
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+    };
+  }, [showAudioMenu]);
+
+  const selectAudioTrack = (index: number) => {
+    const video = videoRef.current;
+    if (!video) return;
+
+    const tracksList = (video as any).audioTracks;
+    if (tracksList && tracksList[index]) {
+      for (let i = 0; i < tracksList.length; i++) {
+        tracksList[i].enabled = (i === index);
+      }
+      updateAudioTracks();
+    }
+    setShowAudioMenu(false);
+  };
 
   const resetInactivityTimer = useCallback(() => {
     if (inactivityTimerRef.current) {
@@ -173,6 +275,8 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     setIsBuffering(false);
     setIsAdminBuffering(false);
     viewerReadySentRef.current = false;
+    setAudioTracks([]);
+    setShowAudioMenu(false);
   }, [videoUrl]);
 
   // Drive loader overlay: only for drive/remote
@@ -397,6 +501,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
    */
   const handleCanPlay = useCallback(() => {
     setIsBuffering(false);
+    updateAudioTracks();
 
     if (isLocal) {
       // Local file: immediately ready — fire once
@@ -532,6 +637,67 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         preload="auto"
         playsInline
       />
+
+      {/* Audio Track Selector Popover */}
+      {showAudioMenu && showControls && (
+        <div
+          ref={audioMenuRef}
+          className="absolute bottom-20 right-4 bg-slate-950/95 backdrop-blur-md border border-slate-800 p-3.5 rounded-2xl shadow-2xl z-40 w-64 flex flex-col gap-2 transition-all animate-in fade-in slide-in-from-bottom-2 duration-200"
+        >
+          <div className="flex items-center justify-between border-b border-slate-800/60 pb-2 mb-1">
+            <span className="text-xs font-bold text-slate-200">Audio Language</span>
+            <span className="text-[10px] text-slate-500 font-mono">
+              {!hasAudioTrackSupport ? 'Experimental' : `${audioTracks.length} tracks`}
+            </span>
+          </div>
+
+          {!hasAudioTrackSupport ? (
+            <div className="text-left text-xs p-2 text-slate-400 bg-slate-900/40 rounded-xl leading-relaxed border border-slate-800/40">
+              <p className="font-semibold text-slate-300 mb-1 flex items-center gap-1">
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
+                Browser Setup Required
+              </p>
+              <p className="text-[10px] text-slate-400 mb-2 leading-normal">
+                Native audio track selection is hidden behind a flag in Chrome and Firefox.
+              </p>
+              <div className="bg-slate-950 border border-slate-900 p-2 rounded-lg text-[9px] font-mono select-all text-slate-300 break-all">
+                chrome://flags/#enable-experimental-web-platform-features
+              </div>
+              <p className="text-[10px] mt-2 text-blue-400 leading-normal">
+                Enable <b>Experimental Web Platform features</b> and relaunch your browser.
+              </p>
+            </div>
+          ) : audioTracks.length === 0 ? (
+            <div className="text-center text-xs py-4 text-slate-500">
+              Default system audio track
+            </div>
+          ) : (
+            <div className="flex flex-col gap-1 max-h-48 overflow-y-auto">
+              {audioTracks.map((track) => (
+                <button
+                  key={track.id}
+                  onClick={() => selectAudioTrack(track.index)}
+                  className={`w-full text-left px-3 py-2 rounded-xl text-xs flex items-center justify-between transition-all ${
+                    track.enabled
+                      ? 'bg-blue-600/10 border border-blue-500/30 text-blue-400 font-semibold'
+                      : 'hover:bg-slate-900/60 border border-transparent text-slate-400 hover:text-slate-300'
+                  }`}
+                >
+                  <div className="flex flex-col">
+                    <span className="capitalize">{track.label}</span>
+                    {track.language && track.language !== 'unknown' && (
+                      <span className="text-[9px] opacity-60 font-mono">{track.language.toUpperCase()}</span>
+                    )}
+                  </div>
+                  {track.enabled && (
+                    <div className="w-1.5 h-1.5 rounded-full bg-blue-500 shadow-md shadow-blue-500/50 animate-pulse" />
+                  )}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Viewer guard overlay */}
       {!isAdmin && (
@@ -733,6 +899,16 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
                 Locked
               </span>
             )}
+            {/* Audio Track Selector Button */}
+            <button
+              onClick={() => setShowAudioMenu(!showAudioMenu)}
+              className={`p-2 hover:bg-slate-800 rounded-full transition-colors ${
+                showAudioMenu ? 'text-blue-400 bg-slate-800/50' : 'text-slate-300'
+              }`}
+              title="Audio Tracks"
+            >
+              <Headphones className="w-5 h-5" />
+            </button>
             <button onClick={toggleFullScreen} className="p-2 hover:bg-slate-800 rounded-full transition-colors text-slate-300">
               <Maximize className="w-5 h-5" />
             </button>
