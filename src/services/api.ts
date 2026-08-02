@@ -48,6 +48,12 @@ const request = async (endpoint: string, options: RequestInit = {}) => {
         errorMsg = await response.text() || errorMsg;
       } catch {}
     }
+
+    if (response.status === 401 && !endpoint.includes('/auth/login')) {
+      clearAuthData();
+      window.location.href = '/login';
+    }
+
     throw new Error(errorMsg);
   }
 
