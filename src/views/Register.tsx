@@ -3,9 +3,15 @@ import { useNavigate, Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { Tv, Key, User, ArrowRight, AlertCircle, RefreshCw, Users, ShieldAlert } from 'lucide-react';
 import { api } from '../services/api';
+import { usePageMetadata } from '../hooks/usePageMetadata';
 
 export const Register: React.FC = () => {
   const navigate = useNavigate();
+
+  usePageMetadata({
+    title: 'Create Account | SyncStream',
+    description: 'Create a SyncStream Viewer or Host/Admin account to join or host synchronized watch parties.',
+  });
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [role, setRole] = useState<'ROLE_VIEWER' | 'ROLE_ADMIN'>('ROLE_VIEWER');
@@ -51,10 +57,10 @@ export const Register: React.FC = () => {
       >
         {/* Brand logo */}
         <div className="flex flex-col items-center mb-8">
-          <div className="p-3 bg-blue-600 rounded-2xl flex items-center justify-center shadow-lg shadow-blue-500/25 mb-4">
-            <Tv className="w-8 h-8 text-white" />
-          </div>
-          <h2 className="text-2xl font-bold text-white tracking-tight">Create an account</h2>
+          <Link to="/" className="p-3 bg-blue-600 rounded-2xl flex items-center justify-center shadow-lg shadow-blue-500/25 mb-4" aria-label="SyncStream Home">
+            <Tv className="w-8 h-8 text-white" aria-hidden="true" />
+          </Link>
+          <h1 className="text-2xl font-bold text-white tracking-tight">Create an account</h1>
           <p className="text-slate-400 text-sm mt-1">Join watches and chat in real-time</p>
         </div>
 
@@ -184,6 +190,13 @@ export const Register: React.FC = () => {
             Log in
           </Link>
         </p>
+
+        <nav aria-label="Legal and Info" className="mt-6 flex flex-wrap items-center justify-center gap-4 text-xs text-slate-500">
+          <Link to="/about" className="hover:text-slate-300 transition-colors">About Us</Link>
+          <Link to="/contact" className="hover:text-slate-300 transition-colors">Contact Us</Link>
+          <Link to="/privacy-policy" className="hover:text-slate-300 transition-colors">Privacy Policy</Link>
+          <Link to="/terms" className="hover:text-slate-300 transition-colors">Terms</Link>
+        </nav>
       </motion.div>
     </div>
   );

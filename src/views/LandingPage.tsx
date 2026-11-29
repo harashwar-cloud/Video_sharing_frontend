@@ -3,9 +3,17 @@ import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { Tv, Shield, Zap, MapPin, MessageSquare, BarChart } from 'lucide-react';
 import { getToken } from '../services/api';
+import { PublicLayout } from '../components/PublicLayout';
+import { usePageMetadata } from '../hooks/usePageMetadata';
 
 export const LandingPage: React.FC = () => {
   const navigate = useNavigate();
+
+  usePageMetadata({
+    title: 'SyncStream — Synchronized Streaming In Real Time',
+    description:
+      'SyncStream — Synchronized video watch parties with real-time chat, geolocation map, and live analytics. Host-controlled playback via WebSockets.',
+  });
 
   const handleStart = () => {
     if (getToken()) {
@@ -49,35 +57,9 @@ export const LandingPage: React.FC = () => {
   ];
 
   return (
-    <div className="min-height-screen bg-gradient-to-br from-slate-950 via-slate-900 to-blue-950 overflow-hidden flex flex-col">
-      {/* Header */}
-      <header className="px-6 py-5 flex items-center justify-between border-b border-slate-900/60 backdrop-blur-md sticky top-0 z-50">
-        <div className="flex items-center gap-3">
-          <div className="p-2 bg-blue-600 rounded-lg flex items-center justify-center shadow-lg shadow-blue-500/20">
-            <Tv className="w-6 h-6 text-white" />
-          </div>
-          <span className="text-xl font-bold tracking-tight bg-gradient-to-r from-white to-slate-400 bg-clip-text text-transparent">
-            SyncStream
-          </span>
-        </div>
-        <div className="flex items-center gap-4">
-          <button
-            onClick={() => navigate('/login')}
-            className="text-sm font-medium text-slate-300 hover:text-white transition-colors"
-          >
-            Sign In
-          </button>
-          <button
-            onClick={() => navigate('/register')}
-            className="text-sm font-semibold bg-blue-600 hover:bg-blue-500 text-white px-4 py-2 rounded-lg transition-all shadow-md shadow-blue-600/10 hover:shadow-blue-600/35 hover:-translate-y-[1px]"
-          >
-            Get Started
-          </button>
-        </div>
-      </header>
-
+    <PublicLayout>
       {/* Hero Section */}
-      <main className="flex-1 max-w-7xl mx-auto px-6 py-16 flex flex-col items-center justify-center text-center">
+      <div className="max-w-7xl mx-auto px-6 py-16 flex flex-col items-center justify-center text-center overflow-hidden">
         <motion.div
           initial={{ opacity: 0, y: 30 }}
           animate={{ opacity: 1, y: 0 }}
@@ -142,12 +124,7 @@ export const LandingPage: React.FC = () => {
             ))}
           </div>
         </section>
-      </main>
-
-      {/* Footer */}
-      <footer className="py-8 text-center text-xs text-slate-650 border-t border-slate-900/80 bg-slate-950/20">
-        <p>© 2026 SyncStream. Built with Spring Boot, WebSockets & React.</p>
-      </footer>
-    </div>
+      </div>
+    </PublicLayout>
   );
 };

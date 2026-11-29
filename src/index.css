@@ -96,3 +96,32 @@ body {
   animation: mapPulse 2s infinite ease-out;
   pointer-events: none;
 }
+
+/* Visually hidden utility (keeps content in accessibility tree; reveals focusable skip links) */
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+/* Accessible focus indicator */
+:where(a:any-link, button, input, textarea, select):focus-visible {
+  outline: 2px solid #60a5fa;
+  outline-offset: 2px;
+}
+
+/* Post-interaction validation state for dark UI forms */
+.sync-field:is(:user-invalid, .user-invalid-fallback) {
+  border-color: #f87171;
+  background-color: rgba(127, 29, 29, 0.2);
+}
+
+.sync-field:is(:user-valid, .user-valid-fallback) {
+  border-color: #34d399;
+}
