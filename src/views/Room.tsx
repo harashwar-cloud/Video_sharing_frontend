@@ -6,12 +6,13 @@ import L from 'leaflet';
 import {
   Tv, Users, Send, Image, Smile, MapPin, BarChart2, MessageSquare,
   LogOut, Copy, Check, Play, CheckCircle2, Clock, Download, FolderOpen,
-  RefreshCw, Film, ShieldCheck, ShieldX, Clapperboard, Monitor
+  RefreshCw, Film, ShieldCheck, ShieldX, Clapperboard, Monitor, Globe
 } from 'lucide-react';
 
 import { api, getRole, getUsername } from '../services/api';
 import { RoomSocketClient } from '../services/websocket';
 import { VideoPlayer } from '../components/VideoPlayer';
+import { SharedBrowser } from '../components/SharedBrowser';
 
 // Fix Leaflet Default Icon issue in React bundles
 import markerIcon from 'leaflet/dist/images/marker-icon.png';
@@ -85,10 +86,10 @@ export const Room: React.FC = () => {
 
   const username = getUsername() || '';
   const role = getRole();
-  const isAdmin = role === 'ROLE_ADMIN';
 
   // Refs
   const socketClientRef = useRef<RoomSocketClient | null>(null);
+  const roomRootRef = useRef<HTMLDivElement | null>(null);
   const chatBottomRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const videoFileInputRef = useRef<HTMLInputElement>(null);
@@ -97,6 +98,8 @@ export const Room: React.FC = () => {
 
   // Room states
   const [room, setRoom] = useState<any>(null);
+  // Room host authority is strictly determined by the room creator, not global ROLE_ADMIN
+  const isAdmin = Boolean(room?.creator?.username && room.creator.username === username);
   const [participants, setParticipants] = useState<string[]>([]);
   const [chatMessages, setChatMessages] = useState<any[]>([]);
   const [chatInput, setChatInput] = useState('');
@@ -121,6 +124,9 @@ export const Room: React.FC = () => {
 
   // UI state
   const [activeTab, setActiveTab] = useState<'chat' | 'map' | 'analytics'>('chat');
+  const [workspaceMode, setWorkspaceMode] = useState<'video' | 'browser'>('video');
+  const [browserFocusMode, setBrowserFocusMode] = useState(false);
+  const [roomJoined, setRoomJoined] = useState(false);
   const [copied, setCopied] = useState(false);
   const [showVideoModal, setShowVideoModal] = useState(false);
   const [videoLibrary, setVideoLibrary] = useState<any[]>([]);
@@ -177,8 +183,10 @@ export const Room: React.FC = () => {
   // Fetch initial room info and chat logs
   const loadRoomInfo = async () => {
     try {
-      const roomDetails = await api.getRoomDetails(roomCode);
-      setRoom(roomDetails);
+      // Ensure membership is recorded on backend BEFORE protected room queries & WebSocket SUBSCRIBE
+      const joinedRoom = await api.joinRoom(roomCode);
+      setRoom(joinedRoom);
+      setRoomJoined(true);
 
       const chatHistory = await api.getChatHistory(roomCode);
       setChatMessages(chatHistory);
@@ -189,23 +197,12 @@ export const Room: React.FC = () => {
       const stats = await api.getAnalytics(roomCode);
       setAnalytics(stats);
 
-      const apiBase = import.meta.env.VITE_API_URL;
-      const stateResponse = await fetch(`${apiBase}/api/rooms/join/${roomCode}`, {
-         method: 'POST',
-         headers: { 'Authorization': `Bearer ${localStorage.getItem('token')}` }
+      setSyncState({
+        action: stats.playbackStatus === 'PLAYING' ? 'PLAY' : 'PAUSE',
+        playing: stats.playbackStatus === 'PLAYING',
+        currentTime: 0.0,
+        updatedAt: Date.now()
       });
-      if (stateResponse.ok) {
-         const playState = await fetch(`${apiBase}/api/rooms/${roomCode}/analytics`, {
-            headers: { 'Authorization': `Bearer ${localStorage.getItem('token')}` }
-         }).then(r => r.json());
-
-         setSyncState({
-            action: playState.playbackStatus === 'PLAYING' ? 'PLAY' : 'PAUSE',
-            playing: playState.playbackStatus === 'PLAYING',
-            currentTime: 0.0,
-            updatedAt: Date.now()
-          });
-      }
     } catch (err: any) {
       console.error(err);
       alert('Failed to load room details.');
@@ -223,13 +220,15 @@ export const Room: React.FC = () => {
   };
 
   useEffect(() => {
+    setRoomJoined(false);
     loadRoomInfo();
-    if (isAdmin) loadVideoLibrary();
+    if (role === 'ROLE_ADMIN') loadVideoLibrary();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [roomCode]);
 
-  // Connect WebSockets
+  // Connect WebSockets after room membership is established
   useEffect(() => {
+    if (!roomJoined) return;
     const socketClient = new RoomSocketClient(roomCode);
     socketClientRef.current = socketClient;
 
@@ -276,7 +275,7 @@ export const Room: React.FC = () => {
 
     return () => { socketClient.disconnect(); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [roomCode]);
+  }, [roomCode, roomJoined]);
 
   // Location Reporting
   useEffect(() => {
@@ -1185,94 +1184,214 @@ export const Room: React.FC = () => {
     );
   };
 
+  const isBrowserFocus = workspaceMode === 'browser' && browserFocusMode;
+
+  useEffect(() => {
+    const rootEl = roomRootRef.current;
+    const handleFullscreenChange = () => {
+      // Distinguish SyncStream Shared Browser app fullscreen from inner HTML5 VideoPlayer fullscreen
+      const fsEl = document.fullscreenElement;
+      if (!fsEl) {
+        setBrowserFocusMode(false);
+        return;
+      }
+      const isVideoFs = Boolean(
+        fsEl.tagName === 'VIDEO' ||
+        fsEl.classList?.contains('video-js') ||
+        fsEl.closest?.('.video-player-container') ||
+        fsEl.getAttribute?.('data-video-player') === 'true'
+      );
+      if (isVideoFs) {
+        setBrowserFocusMode(false);
+        return;
+      }
+      const isBrowserFs = Boolean(
+        fsEl === roomRootRef.current ||
+        roomRootRef.current?.contains(fsEl) ||
+        fsEl === document.documentElement ||
+        fsEl === document.body
+      );
+      setBrowserFocusMode(isBrowserFs);
+    };
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', handleFullscreenChange);
+      if (rootEl && document.fullscreenElement === rootEl) {
+        document.exitFullscreen().catch(() => {});
+      }
+    };
+  }, []);
+
+  const handleToggleBrowserFullscreen = React.useCallback(() => {
+    if (document.fullscreenElement) {
+      setBrowserFocusMode(false);
+      document.exitFullscreen().catch(() => {});
+      return;
+    }
+    const target = roomRootRef.current || document.documentElement;
+    if (target && typeof target.requestFullscreen === 'function') {
+      target.requestFullscreen().catch(() => {});
+    }
+  }, []);
+
+  useEffect(() => {
+    if (workspaceMode !== 'browser' && browserFocusMode) {
+      setBrowserFocusMode(false);
+      if (roomRootRef.current && document.fullscreenElement === roomRootRef.current) {
+        document.exitFullscreen().catch(() => {});
+      }
+    }
+  }, [workspaceMode, browserFocusMode]);
+
   return (
-    <div className="min-h-screen lg:h-screen lg:overflow-hidden bg-[#090d16] text-slate-100 flex flex-col">
-      {/* Header */}
-      <header className="px-6 py-4 bg-slate-950/80 border-b border-slate-900/60 backdrop-blur-md flex justify-between items-center z-40">
-        <div className="flex items-center gap-3">
-          <div className="p-2 bg-blue-600 rounded-lg flex items-center justify-center">
-            <Tv className="w-5 h-5 text-white" />
-          </div>
-          <div>
-            <h2 className="text-sm font-bold text-white leading-none">
-              {room ? room.name : 'SyncStream Watchroom'}
-            </h2>
-            <div className="flex items-center gap-2 mt-1.5">
-              <span className="text-[10px] font-semibold bg-slate-900 px-2 py-0.5 border border-slate-800 rounded-sm font-mono text-slate-350">
-                CODE: {roomCode}
-              </span>
-              <button onClick={copyRoomCode} className="p-1 hover:bg-slate-900 text-slate-400 hover:text-white rounded-md transition-all" title="Copy Room Code">
-                {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-              </button>
+    <div
+      ref={roomRootRef}
+      className={`${
+        isBrowserFocus
+          ? 'h-dvh w-screen overflow-hidden'
+          : 'min-h-screen lg:h-screen lg:overflow-hidden'
+      } bg-[#090d16] text-slate-100 flex flex-col`}
+    >
+      {/* Header (hidden in Shared Browser Focus Mode to maximize browser workspace) */}
+      {!isBrowserFocus && (
+        <header className="px-6 py-4 bg-slate-950/80 border-b border-slate-900/60 backdrop-blur-md flex justify-between items-center z-40">
+          <div className="flex items-center gap-3">
+            <div className="p-2 bg-blue-600 rounded-lg flex items-center justify-center">
+              <Tv className="w-5 h-5 text-white" />
+            </div>
+            <div>
+              <h2 className="text-sm font-bold text-white leading-none">
+                {room ? room.name : 'SyncStream Watchroom'}
+              </h2>
+              <div className="flex items-center gap-2 mt-1.5">
+                <span className="text-[10px] font-semibold bg-slate-900 px-2 py-0.5 border border-slate-800 rounded-sm font-mono text-slate-350">
+                  CODE: {roomCode}
+                </span>
+                <button onClick={copyRoomCode} className="p-1 hover:bg-slate-900 text-slate-400 hover:text-white rounded-md transition-all" title="Copy Room Code">
+                  {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                </button>
+              </div>
             </div>
           </div>
-        </div>
 
-        <div className="flex items-center gap-3">
-          {isAdmin && (
+          <div className="flex items-center gap-3">
+            {isAdmin && (
+              <button
+                onClick={() => setShowVideoModal(true)}
+                className="px-4 py-2 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white rounded-xl font-semibold text-xs transition-all shadow-md shadow-blue-600/10 flex items-center gap-2"
+              >
+                <Play className="w-3.5 h-3.5 fill-white" />
+                Select Video
+              </button>
+            )}
             <button
-              onClick={() => setShowVideoModal(true)}
-              className="px-4 py-2 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white rounded-xl font-semibold text-xs transition-all shadow-md shadow-blue-600/10 flex items-center gap-2"
+              onClick={handleExitRoom}
+              className="px-3 py-2 bg-slate-900 border border-slate-800 hover:border-red-500/20 hover:bg-red-500/5 text-slate-400 hover:text-red-400 rounded-xl transition-all font-medium text-xs flex items-center gap-2"
             >
-              <Play className="w-3.5 h-3.5 fill-white" />
-              Select Video
+              <LogOut className="w-4 h-4" />
+              {isAdmin ? 'End Session' : 'Exit Room'}
             </button>
-          )}
-          <button
-            onClick={handleExitRoom}
-            className="px-3 py-2 bg-slate-900 border border-slate-800 hover:border-red-500/20 hover:bg-red-500/5 text-slate-400 hover:text-red-400 rounded-xl transition-all font-medium text-xs flex items-center gap-2"
-          >
-            <LogOut className="w-4 h-4" />
-            {isAdmin ? 'End Session' : 'Exit Room'}
-          </button>
-        </div>
-      </header>
+          </div>
+        </header>
+      )}
 
       {/* Main Content */}
-      <div className="flex-1 flex flex-col lg:flex-row overflow-hidden">
-        {/* Left: Video + Location */}
-        <div className="flex-1 p-6 flex flex-col gap-6 overflow-y-auto">
-          {renderVideoArea()}
-
-          {/* Location Panel */}
-          <div className="glass-panel p-5 rounded-2xl">
-            <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-4">
-              <div>
-                <h4 className="text-xs font-bold text-slate-300 flex items-center gap-2">
-                  <MapPin className="w-4 h-4 text-pink-500" />
-                  Live Location Sharing (Updates every 10s)
-                </h4>
-                <p className="text-[10px] text-slate-400 mt-1 max-w-lg leading-relaxed">
-                  Required to map connected watchers. Choose between sharing your actual browser GPS or selecting a simulated mock location.
-                </p>
-              </div>
-              <div className="flex items-center gap-3 shrink-0">
+      <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
+        {/* Left: Video / Shared Browser + Location */}
+        <div
+          className={
+            isBrowserFocus
+              ? 'flex-1 min-h-0 p-0 flex flex-col overflow-hidden'
+              : 'flex-1 min-h-0 p-4 sm:p-6 flex flex-col gap-6 overflow-y-auto'
+          }
+        >
+          {!isBrowserFocus && (
+            <div className="flex items-center justify-between gap-3">
+              <div className="inline-flex rounded-xl bg-slate-950 border border-slate-800/80 p-1">
                 <button
-                  onClick={() => setUseMockLocation(!useMockLocation)}
-                  className={`text-xs px-3 py-1.5 border rounded-lg font-semibold transition-all ${
-                    useMockLocation ? 'bg-purple-600/10 border-purple-500 text-purple-400' : 'bg-slate-900 border-slate-800 text-slate-400 hover:border-slate-700'
+                  type="button"
+                  onClick={() => setWorkspaceMode('video')}
+                  className={`px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 transition-colors ${
+                    workspaceMode === 'video'
+                      ? 'bg-blue-600 text-white'
+                      : 'text-slate-400 hover:text-white'
                   }`}
                 >
-                  {useMockLocation ? 'Mock Location: Enabled' : 'GPS Active'}
+                  <Tv className="w-4 h-4" />
+                  Watch Video
                 </button>
-                {useMockLocation && (
-                  <select
-                    value={selectedMockIndex}
-                    onChange={(e) => setSelectedMockIndex(parseInt(e.target.value))}
-                    className="bg-slate-900 border border-slate-800 text-xs px-2 py-1.5 rounded-lg text-white font-semibold focus:outline-none"
-                  >
-                    {MOCK_LOCATIONS.map((loc, idx) => (
-                      <option key={idx} value={idx}>{loc.name}</option>
-                    ))}
-                  </select>
-                )}
+                <button
+                  type="button"
+                  onClick={() => setWorkspaceMode('browser')}
+                  className={`px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 transition-colors ${
+                    workspaceMode === 'browser'
+                      ? 'bg-indigo-600 text-white'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <Globe className="w-4 h-4" />
+                  Shared Browser
+                </button>
               </div>
             </div>
-          </div>
+          )}
+
+          {workspaceMode === 'video' ? (
+            renderVideoArea()
+          ) : roomJoined ? (
+            <SharedBrowser
+              key="shared-browser-workspace"
+              roomCode={roomCode}
+              username={username}
+              hostUsername={room?.creator?.username || ''}
+              participants={participants}
+              focusMode={browserFocusMode}
+              onToggleFocusMode={handleToggleBrowserFullscreen}
+            />
+          ) : null}
+
+          {/* Location Panel */}
+          {!isBrowserFocus && (
+            <div className="glass-panel p-5 rounded-2xl">
+              <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-4">
+                <div>
+                  <h4 className="text-xs font-bold text-slate-300 flex items-center gap-2">
+                    <MapPin className="w-4 h-4 text-pink-500" />
+                    Live Location Sharing (Updates every 10s)
+                  </h4>
+                  <p className="text-[10px] text-slate-400 mt-1 max-w-lg leading-relaxed">
+                    Required to map connected watchers. Choose between sharing your actual browser GPS or selecting a simulated mock location.
+                  </p>
+                </div>
+                <div className="flex items-center gap-3 shrink-0">
+                  <button
+                    onClick={() => setUseMockLocation(!useMockLocation)}
+                    className={`text-xs px-3 py-1.5 border rounded-lg font-semibold transition-all ${
+                      useMockLocation ? 'bg-purple-600/10 border-purple-500 text-purple-400' : 'bg-slate-900 border-slate-800 text-slate-400 hover:border-slate-700'
+                    }`}
+                  >
+                    {useMockLocation ? 'Mock Location: Enabled' : 'GPS Active'}
+                  </button>
+                  {useMockLocation && (
+                    <select
+                      value={selectedMockIndex}
+                      onChange={(e) => setSelectedMockIndex(parseInt(e.target.value))}
+                      className="bg-slate-900 border border-slate-800 text-xs px-2 py-1.5 rounded-lg text-white font-semibold focus:outline-none"
+                    >
+                      {MOCK_LOCATIONS.map((loc, idx) => (
+                        <option key={idx} value={idx}>{loc.name}</option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Right: Tabbed Sidebar */}
-        <div className="w-full lg:w-96 bg-slate-950/80 border-t lg:border-t-0 lg:border-l border-slate-900/60 flex flex-col h-[500px] lg:h-full">
+        {!isBrowserFocus && (
+          <div className="w-full lg:w-96 bg-slate-950/80 border-t lg:border-t-0 lg:border-l border-slate-900/60 flex flex-col h-[500px] lg:h-full">
           <div className="flex border-b border-slate-900/60 p-2 gap-1 bg-slate-950">
             {(['chat', 'map', 'analytics'] as const).map((tab) => (
               <button
@@ -1428,6 +1547,7 @@ export const Room: React.FC = () => {
             </AnimatePresence>
           </div>
         </div>
+        )}
       </div>
 
       {/* Select Video Modal */}

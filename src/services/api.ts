@@ -109,5 +109,74 @@ export const api = {
     method: 'POST',
     body: JSON.stringify(body),
   }),
+
+  // Shared Browser
+  ensureBrowserSession: (code: string, isPrivate = false) =>
+    request(`/rooms/${code}/browser/session?isPrivate=${isPrivate ? 'true' : 'false'}`, {
+      method: 'POST',
+    }),
+  getBrowserPermissions: (code: string) =>
+    request(`/rooms/${code}/browser/permissions`),
+  grantBrowserControl: (code: string, targetUsername: string) =>
+    request(`/rooms/${code}/browser/control/grant`, {
+      method: 'POST',
+      body: JSON.stringify({ targetUsername }),
+    }),
+  revokeBrowserControl: (code: string) =>
+    request(`/rooms/${code}/browser/control/revoke`, {
+      method: 'POST',
+    }),
+  setBrowserDownloadPermission: (code: string, targetUsername: string, allowed: boolean) =>
+    request(`/rooms/${code}/browser/downloads/permission`, {
+      method: 'POST',
+      body: JSON.stringify({ targetUsername, allowed }),
+    }),
+  updateBrowserPolicy: (
+    code: string,
+    policy: {
+      isPrivate?: boolean;
+      adBlockingEnabled?: boolean;
+      trackerProtectionEnabled?: boolean;
+      popupBlockingEnabled?: boolean;
+      compatibilityMode?: 'standard' | 'relaxed';
+      sharedLoginEnabled?: boolean;
+    }
+  ) =>
+    request(`/rooms/${code}/browser/policy`, {
+      method: 'POST',
+      body: JSON.stringify(policy),
+    }),
+  clearBrowserHistory: (code: string) =>
+    request(`/rooms/${code}/browser/history/clear`, {
+      method: 'POST',
+    }),
+  performBrowserAction: (code: string, body: Record<string, any>) =>
+    request(`/rooms/${code}/browser/action`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  downloadAuthorizedBrowserFile: async (code: string, downloadId: string, filename: string) => {
+    const token = getToken();
+    const res = await fetch(`${API_BASE_URL}/rooms/${code}/browser/downloads/${downloadId}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) {
+      let msg = 'Download failed or unauthorized';
+      try {
+        const err = await res.json();
+        msg = err.message || msg;
+      } catch {}
+      throw new Error(msg);
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
 };
 
