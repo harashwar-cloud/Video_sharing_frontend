@@ -161,6 +161,10 @@ export const SharedBrowser: React.FC<SharedBrowserProps> = ({
     dy: 0,
     timer: null,
   });
+  const typeBatchRef = useRef<{ text: string; timer: number | null }>({
+    text: '',
+    timer: null,
+  });
   const lastSyncedTabRef = useRef<{ id: string | undefined; url: string | undefined }>({
     id: undefined,
     url: undefined,
@@ -536,7 +540,7 @@ export const SharedBrowser: React.FC<SharedBrowserProps> = ({
           if (dx !== 0 || dy !== 0) {
             socketRef.current?.sendAction({ action: 'wheel', deltaX: dx, deltaY: dy });
           }
-        }, 40);
+        }, 60);
       }
     };
     el.addEventListener('wheel', onWheel, { passive: false });
@@ -727,14 +731,32 @@ export const SharedBrowser: React.FC<SharedBrowserProps> = ({
     sendAction({ action: 'click', x, y, button: 'left', clickCount: 1 });
   };
 
+  const flushTypeBatch = () => {
+    const batch = typeBatchRef.current;
+    if (batch.timer !== null) {
+      window.clearTimeout(batch.timer);
+      batch.timer = null;
+    }
+    if (batch.text) {
+      const text = batch.text;
+      batch.text = '';
+      sendAction({ action: 'type_text', text });
+    }
+  };
+
   const handleViewportKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (!canControl) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     e.preventDefault();
 
     if (e.key.length === 1) {
-      sendAction({ action: 'type_text', text: e.key });
+      const batch = typeBatchRef.current;
+      batch.text += e.key;
+      if (batch.timer === null) {
+        batch.timer = window.setTimeout(flushTypeBatch, 25);
+      }
     } else {
+      flushTypeBatch();
       sendAction({ action: 'key_press', key: e.key });
     }
   };
