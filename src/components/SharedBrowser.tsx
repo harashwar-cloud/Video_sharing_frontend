@@ -27,7 +27,9 @@ import {
 import { api } from '../services/api';
 import {
   BrowserSocketClient,
+  BrowserVideoSocketClient,
   type BrowserDownloadEvent,
+  type BrowserFramePayload,
   type BrowserPermissions,
   type BrowserSessionState,
 } from '../services/browserSocket';
@@ -46,7 +48,8 @@ interface SharedBrowserProps {
 }
 
 interface PendingFrame {
-  data: string;
+  data?: string;
+  binaryData?: Uint8Array<ArrayBuffer>;
   format: string;
   width: number;
   height: number;
@@ -145,6 +148,7 @@ export const SharedBrowser: React.FC<SharedBrowserProps> = ({
   }, [focusMode]);
 
   const socketRef = useRef<BrowserSocketClient | null>(null);
+  const videoSocketRef = useRef<BrowserVideoSocketClient | null>(null);
   const audioSocketRef = useRef<BrowserAudioSocketClient | null>(null);
   const audioPlayerRef = useRef<RemoteBrowserAudioPlayer | null>(null);
   const latestVideoTsRef = useRef<number>(0);
@@ -170,6 +174,13 @@ export const SharedBrowser: React.FC<SharedBrowserProps> = ({
     url: undefined,
   });
   const isEditingUrlRef = useRef(false);
+  const clientIdRef = useRef<string>(
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `tab-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+  );
+  const baseViewportRef = useRef<{ width: number; height: number } | null>(null);
+  const wasFocusModeRef = useRef(false);
   const pointerStateRef = useRef<{ active: boolean; button: 'left' | 'middle' | 'right' }>({
     active: false,
     button: 'left',
@@ -279,16 +290,22 @@ export const SharedBrowser: React.FC<SharedBrowserProps> = ({
     return () => observer.disconnect();
   }, [focusMode]);
 
-  // Keep remote viewport crisp at 720p max pixel budget so fullscreen scales cleanly without bitrate jumps or CPU audio stalls
+  // Respect the worker's initial viewport dimensions on connect; only resize when entering
+  // fullscreen focusMode, and restore the worker's base viewport when exiting fullscreen.
   useEffect(() => {
-    if (!wsConnected || !canControl) return;
+    if (!wsConnected || !canControl || !sessionState?.viewport) return;
     const timer = window.setTimeout(() => {
       if (!focusMode) {
-        if (remoteWidth !== 1280 || remoteHeight !== 720) {
-          socketRef.current?.sendAction({ action: 'resize', width: 1280, height: 720 });
+        if (wasFocusModeRef.current) {
+          wasFocusModeRef.current = false;
+          const base = baseViewportRef.current;
+          if (base && (remoteWidth !== base.width || remoteHeight !== base.height)) {
+            socketRef.current?.sendAction({ action: 'resize', width: base.width, height: base.height });
+          }
         }
         return;
       }
+      wasFocusModeRef.current = true;
       if (containerSize.width < 640 || containerSize.height < 360) {
         return;
       }
@@ -353,7 +370,9 @@ export const SharedBrowser: React.FC<SharedBrowserProps> = ({
         let bitmap: ImageBitmap | null = null;
         try {
           const mime = next.format === 'webp' ? 'image/webp' : 'image/jpeg';
-          const blob = base64ToBlob(next.data, mime);
+          const blob = next.binaryData
+            ? new Blob([next.binaryData], { type: mime })
+            : base64ToBlob(next.data || '', mime);
           bitmap = await createImageBitmap(blob);
 
           if (renderEpochRef.current !== epoch) {
@@ -386,10 +405,13 @@ export const SharedBrowser: React.FC<SharedBrowserProps> = ({
     void drainDecodeQueue();
   }, [drainDecodeQueue]);
 
-  // Connect dedicated authenticated browser WebSocket + isolated binary audio WebSocket
+  // Connect dedicated authenticated control WS + dedicated binary video WS + isolated binary audio WS
   useEffect(() => {
     const client = new BrowserSocketClient(roomCode);
     socketRef.current = client;
+
+    const videoClient = new BrowserVideoSocketClient(roomCode);
+    videoSocketRef.current = videoClient;
 
     const audioPlayer = new RemoteBrowserAudioPlayer({
       onAutoplayBlocked: (blocked) => setAudioBlocked(blocked),
@@ -401,6 +423,21 @@ export const SharedBrowser: React.FC<SharedBrowserProps> = ({
     const audioClient = new BrowserAudioSocketClient(roomCode);
     audioSocketRef.current = audioClient;
 
+    const handleIncomingFrame = (frame: BrowserFramePayload) => {
+      if (frame.timestampMs) {
+        latestVideoTsRef.current = frame.timestampMs;
+      }
+      pendingFrameRef.current = {
+        data: frame.data,
+        binaryData: frame.binaryData,
+        format: frame.format || 'jpeg',
+        width: frame.width,
+        height: frame.height,
+        tabId: frame.tabId,
+      };
+      scheduleFrameRender();
+    };
+
     client.connect('shared', {
       onConnectionChange: (connected) => {
         setWsConnected(connected);
@@ -410,24 +447,15 @@ export const SharedBrowser: React.FC<SharedBrowserProps> = ({
         setWorkerNotice(msg || '');
       },
       onState: (state) => {
+        if (!wasFocusModeRef.current && state?.viewport?.width && state?.viewport?.height) {
+          baseViewportRef.current = { width: state.viewport.width, height: state.viewport.height };
+        }
         setSessionState(state);
         setWorkerOnline(true);
         setWorkerNotice('');
         setErrorMsg('');
       },
-      onFrame: (frame) => {
-        if (frame.timestampMs) {
-          latestVideoTsRef.current = frame.timestampMs;
-        }
-        pendingFrameRef.current = {
-          data: frame.data,
-          format: frame.format || 'jpeg',
-          width: frame.width,
-          height: frame.height,
-          tabId: frame.tabId,
-        };
-        scheduleFrameRender();
-      },
+      onFrame: handleIncomingFrame,
       onCursor: (cursor) => {
         const next = cursor || 'default';
         remoteCursorRef.current = next;
@@ -444,7 +472,11 @@ export const SharedBrowser: React.FC<SharedBrowserProps> = ({
       onError: (msg) => {
         setErrorMsg(msg);
       },
-    });
+    }, clientIdRef.current);
+
+    videoClient.connect('shared', {
+      onFrame: handleIncomingFrame,
+    }, clientIdRef.current);
 
     audioClient.connect('shared', {
       onConnectionChange: (connected) => {
@@ -513,6 +545,8 @@ export const SharedBrowser: React.FC<SharedBrowserProps> = ({
       pendingFrameRef.current = null;
       client.disconnect();
       socketRef.current = null;
+      videoClient.disconnect();
+      videoSocketRef.current = null;
       audioClient.disconnect();
       audioSocketRef.current = null;
       audioPlayer.destroy();
@@ -576,6 +610,7 @@ export const SharedBrowser: React.FC<SharedBrowserProps> = ({
     lastSyncedTabRef.current = { id: undefined, url: undefined };
     audioPlayerRef.current?.reset();
     socketRef.current?.setMode(nextMode);
+    videoSocketRef.current?.setMode(nextMode);
     audioSocketRef.current?.setMode(nextMode);
   };
 
@@ -661,11 +696,11 @@ export const SharedBrowser: React.FC<SharedBrowserProps> = ({
     mm.x = x;
     mm.y = y;
 
-    if (!pointerStateRef.current.active && Math.hypot(x - mm.sentX, y - mm.sentY) < 3) {
+    if (!pointerStateRef.current.active && Math.hypot(x - mm.sentX, y - mm.sentY) < 8) {
       return;
     }
 
-    const minInterval = pointerStateRef.current.active ? 45 : 85;
+    const minInterval = pointerStateRef.current.active ? 45 : 180;
     const now = performance.now();
     const elapsed = now - mm.lastSentAt;
     if (elapsed >= minInterval) {

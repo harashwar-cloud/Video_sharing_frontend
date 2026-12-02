@@ -8,6 +8,18 @@ export interface BrowserAudioPacket {
 
 export type AudioPlaybackStatus = 'connecting' | 'connected' | 'blocked' | 'muted' | 'unsupported' | 'disconnected';
 
+export interface AudioPlayerStats {
+  bufferedMs: number;
+  targetMs: number;
+  jitterMs: number;
+  underrunBlocks: number;
+  stallEvents: number;
+  trimmedSamples: number;
+  droppedSeqPackets: number;
+  decodedPackets: number;
+  playing: boolean;
+}
+
 const WORKLET_PROCESSOR_CODE = `
 class SyncStreamAudioProcessor extends AudioWorkletProcessor {
   constructor() {
@@ -18,10 +30,18 @@ class SyncStreamAudioProcessor extends AudioWorkletProcessor {
     this.readIdx = 0;
     this.writeIdx = 0;
     this.count = 0;
-    this.prefillSamples = 4800; // 100ms jitter prefill
-    this.maxBufferedSamples = 14400; // 300ms max before trimming drift
+    this.targetSamples = 2160; // 45ms initial low-latency adaptive target
+    this.maxBufferedSamples = 12480; // 260ms headroom prevents warmup/burst false trims
     this.underrunBlocks = 0;
+    this.totalUnderrunBlocks = 0;
+    this.stallEvents = 0;
+    this.trimmedSamples = 0;
+    this.excessStreak = 0;
     this.playing = false;
+    this.lastL = 0;
+    this.lastR = 0;
+    this.fadeInTotal = 96; // 2ms click-free fade-in on start/resume
+    this.fadeInRemain = 0;
 
     this.port.onmessage = (ev) => {
       const msg = ev.data;
@@ -31,36 +51,142 @@ class SyncStreamAudioProcessor extends AudioWorkletProcessor {
         this.writeIdx = 0;
         this.count = 0;
         this.underrunBlocks = 0;
+        this.excessStreak = 0;
         this.playing = false;
+        this.lastL = 0;
+        this.lastR = 0;
+        this.fadeInRemain = this.fadeInTotal;
+        return;
+      }
+      if (msg.type === 'config') {
+        const t = Number(msg.targetSamples);
+        if (Number.isFinite(t)) {
+          this.targetSamples = Math.max(2160, Math.min(7200, Math.round(t)));
+          this.maxBufferedSamples = Math.min(24000, Math.max(this.targetSamples + 7200, 12480));
+        }
+        return;
+      }
+      if (msg.type === 'trim_to_target') {
+        const keep = this.targetSamples + 2400; // preserve +50ms cushion during active A/V trim
+        if (this.count > keep) {
+          this._trimOldest(this.count - keep);
+        }
+        return;
+      }
+      if (msg.type === 'stats') {
+        this.port.postMessage({
+          type: 'stats_reply',
+          count: this.count,
+          bufferedMs: +(this.count / 48).toFixed(2),
+          targetMs: +(this.targetSamples / 48).toFixed(2),
+          underrunBlocks: this.totalUnderrunBlocks,
+          stallEvents: this.stallEvents,
+          trimmedSamples: this.trimmedSamples,
+          playing: this.playing,
+        });
         return;
       }
       if (msg.type === 'pcm') {
         const l = msg.left;
         const r = msg.right;
         const n = l.length;
-        // Trim oldest samples if buffer exceeds maxBufferedSamples to prevent A/V drift
+        if (!n) return;
+
+        // Soft catch-up trim down to (target + 50ms cushion) if hard ceiling exceeded
         if (this.count + n > this.maxBufferedSamples) {
-          const target = this.prefillSamples;
-          const drop = Math.max(0, this.count + n - target);
-          const actualDrop = Math.min(drop, this.count);
-          this.readIdx = (this.readIdx + actualDrop) % this.capacity;
-          this.count -= actualDrop;
-        }
-        for (let i = 0; i < n; i++) {
-          if (this.count >= this.capacity) {
-            this.readIdx = (this.readIdx + 1) % this.capacity;
-            this.count--;
+          const keep = Math.min(this.maxBufferedSamples, this.targetSamples + 2400);
+          const drop = Math.max(0, this.count + n - keep);
+          if (drop > 0 && this.count > 0) {
+            this._trimOldest(drop);
+            this._crossfadeBoundary(l, r, n);
           }
-          this.leftBuf[this.writeIdx] = l[i];
-          this.rightBuf[this.writeIdx] = r[i];
-          this.writeIdx = (this.writeIdx + 1) % this.capacity;
-          this.count++;
+          this.excessStreak = 0;
+        } else if (this.playing && this.count > this.targetSamples + 1920) {
+          // If warmup or brief jitter left excess latency > (target + 40ms) for ~500ms, smoothly converge down 5ms/pkt
+          this.excessStreak++;
+          if (this.excessStreak >= 25) {
+            const drop = Math.min(240, this.count - (this.targetSamples + 960));
+            if (drop > 0) {
+              this._trimOldest(drop);
+              this._crossfadeBoundary(l, r, n);
+            }
+          }
+        } else {
+          this.excessStreak = 0;
         }
-        if (!this.playing && this.count >= this.prefillSamples) {
+
+        if (n >= this.capacity) {
+          const start = n - this.capacity;
+          this.leftBuf.set(l.subarray(start));
+          this.rightBuf.set(r.subarray(start));
+          this.readIdx = 0;
+          this.writeIdx = 0;
+          this.count = this.capacity;
+        } else {
+          if (this.count + n > this.capacity) {
+            this._trimOldest(this.count + n - this.capacity);
+          }
+          const first = Math.min(n, this.capacity - this.writeIdx);
+          this.leftBuf.set(l.subarray(0, first), this.writeIdx);
+          this.rightBuf.set(r.subarray(0, first), this.writeIdx);
+          if (n > first) {
+            const rem = n - first;
+            this.leftBuf.set(l.subarray(first), 0);
+            this.rightBuf.set(r.subarray(first), 0);
+            this.writeIdx = rem;
+          } else {
+            this.writeIdx = (this.writeIdx + first) % this.capacity;
+          }
+          this.count += n;
+        }
+
+        if (!this.playing && this.count >= this.targetSamples) {
           this.playing = true;
+          this.underrunBlocks = 0;
+          this.fadeInRemain = this.fadeInTotal;
         }
       }
     };
+  }
+
+  _trimOldest(dropCount) {
+    const actualDrop = Math.min(dropCount, this.count);
+    if (actualDrop <= 0) return;
+    this.readIdx = (this.readIdx + actualDrop) % this.capacity;
+    this.count -= actualDrop;
+    this.trimmedSamples += actualDrop;
+  }
+
+  _crossfadeBoundary(l, r, n) {
+    if (this.count <= 0 || n <= 0) return;
+    const boundaryIdx = (this.writeIdx - 1 + this.capacity) % this.capacity;
+    const prevL = this.leftBuf[boundaryIdx];
+    const prevR = this.rightBuf[boundaryIdx];
+    const xfade = Math.min(32, n);
+    for (let i = 0; i < xfade; i++) {
+      const alpha = (i + 1) / (xfade + 1);
+      l[i] = prevL * (1 - alpha) + l[i] * alpha;
+      r[i] = prevR * (1 - alpha) + r[i] * alpha;
+    }
+  }
+
+  _readSamples(outL, outR, offset, take) {
+    const first = Math.min(take, this.capacity - this.readIdx);
+    outL.set(this.leftBuf.subarray(this.readIdx, this.readIdx + first), offset);
+    if (outR) {
+      outR.set(this.rightBuf.subarray(this.readIdx, this.readIdx + first), offset);
+    }
+    if (take > first) {
+      const rem = take - first;
+      outL.set(this.leftBuf.subarray(0, rem), offset + first);
+      if (outR) {
+        outR.set(this.rightBuf.subarray(0, rem), offset + first);
+      }
+      this.readIdx = rem;
+    } else {
+      this.readIdx = (this.readIdx + first) % this.capacity;
+    }
+    this.count -= take;
   }
 
   process(_inputs, outputs) {
@@ -70,25 +196,49 @@ class SyncStreamAudioProcessor extends AudioWorkletProcessor {
     const outR = out.length > 1 ? out[1] : null;
     const frames = outL.length;
 
-    if (!this.playing || this.count < frames) {
-      if (this.playing && this.count < frames) {
-        this.underrunBlocks++;
-        if (this.underrunBlocks >= 4 && this.count === 0) {
-          this.playing = false;
-        }
-      }
+    if (!this.playing) {
       outL.fill(0);
       if (outR) outR.fill(0);
       return true;
     }
-    this.underrunBlocks = 0;
 
-    for (let i = 0; i < frames; i++) {
-      outL[i] = this.leftBuf[this.readIdx];
-      if (outR) outR[i] = this.rightBuf[this.readIdx];
-      this.readIdx = (this.readIdx + 1) % this.capacity;
+    if (this.count < frames) {
+      this.underrunBlocks++;
+      this.totalUnderrunBlocks++;
+      const avail = this.count;
+      if (avail > 0) {
+        this._readSamples(outL, outR, 0, avail);
+        this.lastL = outL[avail - 1];
+        this.lastR = outR ? outR[avail - 1] : this.lastL;
+      }
+      // Smoothly decay last sample to 0 instead of hard zero step click
+      for (let i = avail; i < frames; i++) {
+        this.lastL *= 0.86;
+        this.lastR *= 0.86;
+        outL[i] = this.lastL;
+        if (outR) outR[i] = this.lastR;
+      }
+      if (this.underrunBlocks >= 6 && this.count === 0) {
+        this.playing = false;
+        this.stallEvents++;
+        this.fadeInRemain = this.fadeInTotal;
+      }
+      return true;
     }
-    this.count -= frames;
+
+    this.underrunBlocks = 0;
+    this._readSamples(outL, outR, 0, frames);
+    if (this.fadeInRemain > 0) {
+      const total = this.fadeInTotal;
+      for (let i = 0; i < frames && this.fadeInRemain > 0; i++) {
+        const gain = (total - this.fadeInRemain + 1) / total;
+        outL[i] *= gain;
+        if (outR) outR[i] *= gain;
+        this.fadeInRemain--;
+      }
+    }
+    this.lastL = outL[frames - 1];
+    this.lastR = outR ? outR[frames - 1] : this.lastL;
     return true;
   }
 }
@@ -101,6 +251,8 @@ export class BrowserAudioSocketClient {
   private mode: 'shared' | 'private' = 'shared';
   private closedByUser = false;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private reconnectAttempt = 0;
+  private hasConnectedBefore = false;
   private callbacks: {
     onConnectionChange?: (connected: boolean) => void;
     onAudioPacket?: (packet: BrowserAudioPacket) => void;
@@ -116,6 +268,7 @@ export class BrowserAudioSocketClient {
     this.mode = mode;
     this.callbacks = callbacks;
     this.closedByUser = false;
+    this.reconnectAttempt = 0;
     this._open();
   }
 
@@ -148,6 +301,11 @@ export class BrowserAudioSocketClient {
         try {
           const msg = JSON.parse(ev.data);
           if (msg.type === 'AUDIO_AUTH_OK') {
+            this.reconnectAttempt = 0;
+            if (this.hasConnectedBefore) {
+              this.callbacks.onReset?.();
+            }
+            this.hasConnectedBefore = true;
             this.callbacks.onConnectionChange?.(true);
           } else if (msg.type === 'ERROR') {
             this.callbacks.onError?.(msg.message || 'Audio stream error');
@@ -177,7 +335,9 @@ export class BrowserAudioSocketClient {
     ws.onclose = () => {
       this.callbacks.onConnectionChange?.(false);
       if (!this.closedByUser) {
-        this.reconnectTimer = setTimeout(() => this._open(), 2500);
+        const delayMs = Math.min(2500, 400 * Math.pow(2, Math.min(3, this.reconnectAttempt)));
+        this.reconnectAttempt += 1;
+        this.reconnectTimer = setTimeout(() => this._open(), delayMs);
       }
     };
 
@@ -218,6 +378,21 @@ export class RemoteBrowserAudioPlayer {
   private muted = false;
   private volume = 1.0;
   private decoderTsUs = 0;
+
+  // Adaptive jitter, sequence tracking, and A/V sync state
+  private lastSeq: number | null = null;
+  private lastPktTsMs: number | null = null;
+  private lastRecvPerfMs = 0;
+  private jitterMs = 2.0;
+  private targetSamples = 2160; // 45ms initial low-latency target
+  private lastTargetUpdatePerfMs = 0;
+  private droppedSeqPackets = 0;
+  private decodedPackets = 0;
+  private lastVideoTsMs = 0;
+  private lastVideoUpdatePerfMs = 0;
+  private lastTrimPerfMs = 0;
+  private statsResolvers: Array<(stats: AudioPlayerStats) => void> = [];
+
   private onAutoplayBlocked?: (blocked: boolean) => void;
   private onUnsupported?: () => void;
 
@@ -292,6 +467,26 @@ export class RemoteBrowserAudioPlayer {
         numberOfOutputs: 1,
         outputChannelCount: [2],
       });
+      node.port.onmessage = (ev) => {
+        const msg = ev.data;
+        if (msg?.type === 'stats_reply') {
+          const snapshot: AudioPlayerStats = {
+            bufferedMs: Number(msg.bufferedMs || 0),
+            targetMs: Number(msg.targetMs || 40),
+            jitterMs: +this.jitterMs.toFixed(2),
+            underrunBlocks: Number(msg.underrunBlocks || 0),
+            stallEvents: Number(msg.stallEvents || 0),
+            trimmedSamples: Number(msg.trimmedSamples || 0),
+            droppedSeqPackets: this.droppedSeqPackets,
+            decodedPackets: this.decodedPackets,
+            playing: Boolean(msg.playing),
+          };
+          const waiters = this.statsResolvers.splice(0, this.statsResolvers.length);
+          for (const resolve of waiters) {
+            resolve(snapshot);
+          }
+        }
+      };
       node.connect(gain);
       this.workletNode = node;
 
@@ -340,22 +535,11 @@ export class RemoteBrowserAudioPlayer {
 
           const fmt = audioData.format || 'f32-planar';
           if (fmt.endsWith('-planar')) {
-            if (fmt.startsWith('f32')) {
-              audioData.copyTo(left, { planeIndex: 0, format: 'f32-planar' });
-              if (channels > 1) {
-                audioData.copyTo(right, { planeIndex: 1, format: 'f32-planar' });
-              } else {
-                right.set(left);
-              }
+            audioData.copyTo(left, { planeIndex: 0, format: 'f32-planar' });
+            if (channels > 1) {
+              audioData.copyTo(right, { planeIndex: 1, format: 'f32-planar' });
             } else {
-              const tmp = new Float32Array(frames);
-              audioData.copyTo(tmp, { planeIndex: 0, format: 'f32-planar' });
-              left.set(tmp);
-              if (channels > 1) {
-                audioData.copyTo(right, { planeIndex: 1, format: 'f32-planar' });
-              } else {
-                right.set(left);
-              }
+              right.set(left);
             }
           } else {
             const interleaved = new Float32Array(frames * channels);
@@ -366,6 +550,7 @@ export class RemoteBrowserAudioPlayer {
             }
           }
 
+          this.decodedPackets++;
           this.workletNode.port.postMessage(
             { type: 'pcm', left, right },
             [left.buffer, right.buffer]
@@ -416,16 +601,86 @@ export class RemoteBrowserAudioPlayer {
     return running;
   }
 
-  feedPacket(packet: BrowserAudioPacket, _latestVideoTsMs?: number) {
+  feedPacket(packet: BrowserAudioPacket, latestVideoTsMs?: number) {
     if (this.destroyed || !this.initialized || !this.decoder) return;
     if (this.ctx && this.ctx.state === 'suspended') {
       // Do not queue stale packets while AudioContext is suspended by autoplay policy
       return;
     }
 
+    const nowPerf = performance.now();
+
+    if (typeof latestVideoTsMs === 'number' && latestVideoTsMs > 0) {
+      if (latestVideoTsMs !== this.lastVideoTsMs) {
+        this.lastVideoTsMs = latestVideoTsMs;
+        this.lastVideoUpdatePerfMs = nowPerf;
+      }
+    }
+
+    // Order & duplicate guard using uint32 sequence
+    let seqGap = 0;
+    if (this.lastSeq !== null) {
+      if (packet.seq === this.lastSeq || (packet.seq < this.lastSeq && this.lastSeq - packet.seq < 10000)) {
+        return;
+      }
+      if (packet.seq > this.lastSeq) {
+        seqGap = packet.seq - this.lastSeq - 1;
+        if (seqGap > 0) {
+          this.droppedSeqPackets += seqGap;
+        }
+      }
+    }
+    this.lastSeq = packet.seq;
+
+    // Asymmetric fast-attack / slow-decay arrival jitter estimator for bursty tunnels
+    if (this.lastPktTsMs !== null && this.lastRecvPerfMs > 0 && seqGap === 0) {
+      const deltaMedia = packet.tsMs - this.lastPktTsMs;
+      if (deltaMedia >= 5 && deltaMedia <= 60) {
+        const deltaArrival = nowPerf - this.lastRecvPerfMs;
+        const instantDiff = Math.abs(deltaArrival - deltaMedia);
+        if (instantDiff > 25) {
+          this.jitterMs = Math.min(120, Math.max(this.jitterMs + (instantDiff - this.jitterMs) * 0.45, instantDiff * 0.65));
+        } else {
+          this.jitterMs = this.jitterMs * 0.992 + instantDiff * 0.008;
+        }
+      }
+    } else if (seqGap > 0) {
+      this.jitterMs = Math.min(120, Math.max(this.jitterMs, 35));
+    }
+    this.lastPktTsMs = packet.tsMs;
+    this.lastRecvPerfMs = nowPerf;
+
+    // Update adaptive targetSamples cleanly (between 45ms=2160 and 150ms=7200)
+    const desiredMs = Math.max(45, Math.min(150, Math.round(42 + this.jitterMs * 1.15)));
+    const desiredSamples = desiredMs * 48;
+    const increasing = desiredSamples > this.targetSamples;
+    if (
+      Math.abs(desiredSamples - this.targetSamples) >= 480 &&
+      (increasing || nowPerf - this.lastTargetUpdatePerfMs >= 600)
+    ) {
+      this.targetSamples = desiredSamples;
+      this.lastTargetUpdatePerfMs = nowPerf;
+      this.workletNode?.port.postMessage({ type: 'config', targetSamples: desiredSamples });
+    }
+
+    // Active A/V sync guard: if video has updated recently and audio lags > 140ms behind live video, trim excess buffer
+    if (
+      this.lastVideoTsMs > 0 &&
+      nowPerf - this.lastVideoUpdatePerfMs < 500 &&
+      this.lastVideoTsMs - packet.tsMs > 140 &&
+      nowPerf - this.lastTrimPerfMs > 300
+    ) {
+      this.lastTrimPerfMs = nowPerf;
+      this.workletNode?.port.postMessage({ type: 'trim_to_target' });
+    }
+
     if (this.decoder.state === 'closed') {
       this.configureDecoder();
     }
+    if (seqGap > 0) {
+      this.decoderTsUs += Math.min(seqGap, 5) * 20000;
+    }
+
     try {
       const chunk = new EncodedAudioChunk({
         type: 'key',
@@ -440,7 +695,39 @@ export class RemoteBrowserAudioPlayer {
     }
   }
 
+  async getStats(): Promise<AudioPlayerStats | null> {
+    if (this.destroyed || !this.workletNode) return null;
+    return await new Promise<AudioPlayerStats>((resolve) => {
+      const timer = window.setTimeout(() => {
+        const idx = this.statsResolvers.indexOf(onDone);
+        if (idx >= 0) this.statsResolvers.splice(idx, 1);
+        resolve({
+          bufferedMs: 0,
+          targetMs: +(this.targetSamples / 48).toFixed(2),
+          jitterMs: +this.jitterMs.toFixed(2),
+          underrunBlocks: 0,
+          stallEvents: 0,
+          trimmedSamples: 0,
+          droppedSeqPackets: this.droppedSeqPackets,
+          decodedPackets: this.decodedPackets,
+          playing: false,
+        });
+      }, 200);
+      const onDone = (s: AudioPlayerStats) => {
+        window.clearTimeout(timer);
+        resolve(s);
+      };
+      this.statsResolvers.push(onDone);
+      this.workletNode!.port.postMessage({ type: 'stats' });
+    });
+  }
+
   reset() {
+    this.lastSeq = null;
+    this.lastPktTsMs = null;
+    this.lastRecvPerfMs = 0;
+    this.jitterMs = 2.0;
+    this.targetSamples = 2160;
     this.workletNode?.port.postMessage({ type: 'reset' });
     if (this.initialized && !this.destroyed) {
       this.configureDecoder();
@@ -466,6 +753,20 @@ export class RemoteBrowserAudioPlayer {
 
   destroy() {
     this.destroyed = true;
+    const waiters = this.statsResolvers.splice(0, this.statsResolvers.length);
+    for (const resolve of waiters) {
+      resolve({
+        bufferedMs: 0,
+        targetMs: 40,
+        jitterMs: 0,
+        underrunBlocks: 0,
+        stallEvents: 0,
+        trimmedSamples: 0,
+        droppedSeqPackets: this.droppedSeqPackets,
+        decodedPackets: this.decodedPackets,
+        playing: false,
+      });
+    }
     if (this.decoder && this.decoder.state !== 'closed') {
       try {
         this.decoder.close();
