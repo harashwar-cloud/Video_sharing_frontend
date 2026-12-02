@@ -413,6 +413,7 @@ export const SharedBrowser: React.FC<SharedBrowserProps> = ({
         setSessionState(state);
         setWorkerOnline(true);
         setWorkerNotice('');
+        setErrorMsg('');
       },
       onFrame: (frame) => {
         if (frame.timestampMs) {
