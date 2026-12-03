@@ -31,12 +31,14 @@ class SyncStreamAudioProcessor extends AudioWorkletProcessor {
     this.writeIdx = 0;
     this.count = 0;
     this.targetSamples = 2160; // 45ms initial low-latency adaptive target
-    this.maxBufferedSamples = 12480; // 260ms headroom prevents warmup/burst false trims
+    this.maxBufferedSamples = 24000; // 500ms ceiling permits intentional A/V sync delay without false trims
     this.underrunBlocks = 0;
     this.totalUnderrunBlocks = 0;
     this.stallEvents = 0;
     this.trimmedSamples = 0;
     this.excessStreak = 0;
+    this.blocksSinceReport = 0;
+    this.trimCooldownPkts = 0;
     this.playing = false;
     this.lastL = 0;
     this.lastR = 0;
@@ -52,6 +54,7 @@ class SyncStreamAudioProcessor extends AudioWorkletProcessor {
         this.count = 0;
         this.underrunBlocks = 0;
         this.excessStreak = 0;
+        this.trimCooldownPkts = 0;
         this.playing = false;
         this.lastL = 0;
         this.lastR = 0;
@@ -61,15 +64,23 @@ class SyncStreamAudioProcessor extends AudioWorkletProcessor {
       if (msg.type === 'config') {
         const t = Number(msg.targetSamples);
         if (Number.isFinite(t)) {
-          this.targetSamples = Math.max(2160, Math.min(7200, Math.round(t)));
-          this.maxBufferedSamples = Math.min(24000, Math.max(this.targetSamples + 7200, 12480));
+          this.targetSamples = Math.max(2160, Math.min(14400, Math.round(t)));
+          this.maxBufferedSamples = Math.min(28800, Math.max(this.targetSamples + 7200, 14400));
+          if (msg.allowHold && this.playing && this.count + 1440 < this.targetSamples) {
+            this.playing = false;
+            this.fadeInRemain = this.fadeInTotal;
+          }
         }
         return;
       }
       if (msg.type === 'trim_to_target') {
-        const keep = this.targetSamples + 2400; // preserve +50ms cushion during active A/V trim
+        const explicitKeep = Number(msg.keepSamples);
+        const keep = Number.isFinite(explicitKeep) && explicitKeep >= 2160
+          ? Math.round(explicitKeep)
+          : this.targetSamples + 960;
         if (this.count > keep) {
-          this._trimOldest(this.count - keep);
+          const maxStep = Math.min(this.count - keep, 960);
+          this._trimOldest(maxStep);
         }
         return;
       }
@@ -102,17 +113,23 @@ class SyncStreamAudioProcessor extends AudioWorkletProcessor {
           }
           this.excessStreak = 0;
         } else if (this.playing && this.count > this.targetSamples + 1920) {
-          // If warmup or brief jitter left excess latency > (target + 40ms) for ~500ms, smoothly converge down 5ms/pkt
+          // Smooth micro-convergence: shave 3ms (144 samples) every 3 packets once excess > 40ms persists
           this.excessStreak++;
-          if (this.excessStreak >= 25) {
-            const drop = Math.min(240, this.count - (this.targetSamples + 960));
-            if (drop > 0) {
-              this._trimOldest(drop);
-              this._crossfadeBoundary(l, r, n);
+          if (this.excessStreak >= 15) {
+            if (this.trimCooldownPkts <= 0) {
+              const drop = Math.min(144, this.count - (this.targetSamples + 960));
+              if (drop > 0) {
+                this._trimOldest(drop);
+                this._crossfadeBoundary(l, r, n);
+              }
+              this.trimCooldownPkts = 3;
+            } else {
+              this.trimCooldownPkts--;
             }
           }
         } else {
           this.excessStreak = 0;
+          this.trimCooldownPkts = 0;
         }
 
         if (n >= this.capacity) {
@@ -239,6 +256,14 @@ class SyncStreamAudioProcessor extends AudioWorkletProcessor {
     }
     this.lastL = outL[frames - 1];
     this.lastR = outR ? outR[frames - 1] : this.lastL;
+    this.blocksSinceReport++;
+    if (this.blocksSinceReport >= 75) {
+      this.blocksSinceReport = 0;
+      this.port.postMessage({
+        type: 'buffer_level',
+        bufferedMs: +(this.count / 48).toFixed(2),
+      });
+    }
     return true;
   }
 }
@@ -391,6 +416,10 @@ export class RemoteBrowserAudioPlayer {
   private lastVideoTsMs = 0;
   private lastVideoUpdatePerfMs = 0;
   private lastTrimPerfMs = 0;
+  private workletBufferedMs = 0;
+  private smoothedAvOffsetMs = 0;
+  private hasAvOffsetSample = false;
+  private tabHidden = false;
   private statsResolvers: Array<(stats: AudioPlayerStats) => void> = [];
 
   private onAutoplayBlocked?: (blocked: boolean) => void;
@@ -469,7 +498,12 @@ export class RemoteBrowserAudioPlayer {
       });
       node.port.onmessage = (ev) => {
         const msg = ev.data;
+        if (msg?.type === 'buffer_level') {
+          this.workletBufferedMs = Number(msg.bufferedMs || 0);
+          return;
+        }
         if (msg?.type === 'stats_reply') {
+          this.workletBufferedMs = Number(msg.bufferedMs || 0);
           const snapshot: AudioPlayerStats = {
             bufferedMs: Number(msg.bufferedMs || 0),
             targetMs: Number(msg.targetMs || 40),
@@ -601,8 +635,22 @@ export class RemoteBrowserAudioPlayer {
     return running;
   }
 
+  setTabHidden(hidden: boolean) {
+    this.tabHidden = hidden;
+    if (hidden) {
+      this.reset();
+    }
+  }
+
+  notifyVideoPainted(videoTsMs: number, paintPerfMs?: number) {
+    if (typeof videoTsMs === 'number' && videoTsMs > 0 && videoTsMs !== this.lastVideoTsMs) {
+      this.lastVideoTsMs = videoTsMs;
+      this.lastVideoUpdatePerfMs = typeof paintPerfMs === 'number' && paintPerfMs > 0 ? paintPerfMs : performance.now();
+    }
+  }
+
   feedPacket(packet: BrowserAudioPacket, latestVideoTsMs?: number) {
-    if (this.destroyed || !this.initialized || !this.decoder) return;
+    if (this.destroyed || !this.initialized || !this.decoder || this.tabHidden) return;
     if (this.ctx && this.ctx.state === 'suspended') {
       // Do not queue stale packets while AudioContext is suspended by autoplay policy
       return;
@@ -611,7 +659,7 @@ export class RemoteBrowserAudioPlayer {
     const nowPerf = performance.now();
 
     if (typeof latestVideoTsMs === 'number' && latestVideoTsMs > 0) {
-      if (latestVideoTsMs !== this.lastVideoTsMs) {
+      if (latestVideoTsMs !== this.lastVideoTsMs && this.lastVideoUpdatePerfMs === 0) {
         this.lastVideoTsMs = latestVideoTsMs;
         this.lastVideoUpdatePerfMs = nowPerf;
       }
@@ -632,47 +680,80 @@ export class RemoteBrowserAudioPlayer {
     }
     this.lastSeq = packet.seq;
 
-    // Asymmetric fast-attack / slow-decay arrival jitter estimator for bursty tunnels
-    if (this.lastPktTsMs !== null && this.lastRecvPerfMs > 0 && seqGap === 0) {
+    // Asymmetric fast-attack / slow-decay arrival jitter estimator (skip DTX silence jumps > 150ms)
+    let isDtxGap = false;
+    if (this.lastPktTsMs !== null && this.lastRecvPerfMs > 0) {
       const deltaMedia = packet.tsMs - this.lastPktTsMs;
-      if (deltaMedia >= 5 && deltaMedia <= 60) {
+      if (deltaMedia > 150) {
+        isDtxGap = true;
+      } else if (seqGap === 0 && deltaMedia >= 5 && deltaMedia <= 60) {
         const deltaArrival = nowPerf - this.lastRecvPerfMs;
         const instantDiff = Math.abs(deltaArrival - deltaMedia);
         if (instantDiff > 25) {
-          this.jitterMs = Math.min(120, Math.max(this.jitterMs + (instantDiff - this.jitterMs) * 0.45, instantDiff * 0.65));
+          this.jitterMs = Math.min(110, Math.max(this.jitterMs + (instantDiff - this.jitterMs) * 0.4, instantDiff * 0.6));
         } else {
           this.jitterMs = this.jitterMs * 0.992 + instantDiff * 0.008;
         }
+      } else if (seqGap > 0 && seqGap <= 5) {
+        this.jitterMs = Math.min(110, Math.max(this.jitterMs, 28));
       }
-    } else if (seqGap > 0) {
-      this.jitterMs = Math.min(120, Math.max(this.jitterMs, 35));
     }
     this.lastPktTsMs = packet.tsMs;
     this.lastRecvPerfMs = nowPerf;
 
-    // Update adaptive targetSamples cleanly (between 45ms=2160 and 150ms=7200)
-    const desiredMs = Math.max(45, Math.min(150, Math.round(42 + this.jitterMs * 1.15)));
+    // Bidirectional A/V sync controller:
+    // avOffsetMs > 0 => video is delayed behind audio (buffer/delay audio smoothly to align)
+    // avOffsetMs < 0 => audio is lagging behind video (trim excess audio buffer smoothly)
+    const hwLatencyMs = this.ctx ? ((this.ctx.baseLatency || 0) + (this.ctx.outputLatency || 0)) * 1000.0 : 0.0;
+    const estBufMs = this.workletBufferedMs > 0 ? this.workletBufferedMs : this.targetSamples / 48.0;
+    if (this.lastVideoTsMs > 0 && (nowPerf - this.lastVideoUpdatePerfMs) < 700 && !isDtxGap) {
+      const videoDelayPlusClockMs = this.lastVideoUpdatePerfMs - this.lastVideoTsMs;
+      const audioPlayoutPlusClockMs = (nowPerf - packet.tsMs) + estBufMs + hwLatencyMs;
+      const rawAvOffsetMs = videoDelayPlusClockMs - audioPlayoutPlusClockMs;
+      if (Math.abs(rawAvOffsetMs) < 1200) {
+        const alpha = this.hasAvOffsetSample ? 0.12 : 0.35;
+        this.smoothedAvOffsetMs = this.hasAvOffsetSample
+          ? this.smoothedAvOffsetMs * (1 - alpha) + rawAvOffsetMs * alpha
+          : rawAvOffsetMs;
+        this.hasAvOffsetSample = true;
+      }
+    }
+
+    const baseJitterMs = Math.max(22, Math.min(125, Math.round(20 + this.jitterMs * 1.1)));
+    const syncedIdealMs = this.hasAvOffsetSample
+      ? Math.round(estBufMs + this.smoothedAvOffsetMs * 0.85)
+      : baseJitterMs;
+    const desiredMs = Math.max(baseJitterMs, Math.min(280, syncedIdealMs));
     const desiredSamples = desiredMs * 48;
     const increasing = desiredSamples > this.targetSamples;
+    const allowHold = increasing && (desiredSamples - Math.round(estBufMs * 48)) >= 1920 && (nowPerf - this.lastTargetUpdatePerfMs >= 1200);
     if (
       Math.abs(desiredSamples - this.targetSamples) >= 480 &&
       (increasing || nowPerf - this.lastTargetUpdatePerfMs >= 600)
     ) {
       this.targetSamples = desiredSamples;
       this.lastTargetUpdatePerfMs = nowPerf;
-      this.workletNode?.port.postMessage({ type: 'config', targetSamples: desiredSamples });
+      this.workletNode?.port.postMessage({ type: 'config', targetSamples: desiredSamples, allowHold });
     }
 
-    // Active A/V sync guard: if video has updated recently and audio lags > 140ms behind live video, trim excess buffer
     if (
-      this.lastVideoTsMs > 0 &&
-      nowPerf - this.lastVideoUpdatePerfMs < 500 &&
-      this.lastVideoTsMs - packet.tsMs > 140 &&
-      nowPerf - this.lastTrimPerfMs > 300
+      this.hasAvOffsetSample &&
+      this.smoothedAvOffsetMs < -65 &&
+      estBufMs > desiredMs + 20 &&
+      nowPerf - this.lastTrimPerfMs > 350
     ) {
       this.lastTrimPerfMs = nowPerf;
-      this.workletNode?.port.postMessage({ type: 'trim_to_target' });
+      const keepSamples = Math.max(1056, Math.round(desiredMs * 48));
+      this.workletNode?.port.postMessage({ type: 'trim_to_target', keepSamples });
     }
+
+    (window as unknown as { __ssAudioTelemetry?: Record<string, number> }).__ssAudioTelemetry = {
+      bufferedMs: +estBufMs.toFixed(2),
+      targetMs: +(this.targetSamples / 48).toFixed(2),
+      jitterMs: +this.jitterMs.toFixed(2),
+      hwLatencyMs: +hwLatencyMs.toFixed(2),
+      avOffsetMs: +(this.hasAvOffsetSample ? this.smoothedAvOffsetMs : 0).toFixed(2),
+    };
 
     if (this.decoder.state === 'closed') {
       this.configureDecoder();
@@ -728,6 +809,9 @@ export class RemoteBrowserAudioPlayer {
     this.lastRecvPerfMs = 0;
     this.jitterMs = 2.0;
     this.targetSamples = 2160;
+    this.workletBufferedMs = 0;
+    this.smoothedAvOffsetMs = 0;
+    this.hasAvOffsetSample = false;
     this.workletNode?.port.postMessage({ type: 'reset' });
     if (this.initialized && !this.destroyed) {
       this.configureDecoder();

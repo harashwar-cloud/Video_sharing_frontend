@@ -54,6 +54,7 @@ interface PendingFrame {
   width: number;
   height: number;
   tabId: string;
+  serverTsMs?: number;
   receivedAtMs?: number;
   byteLength?: number;
 }
@@ -158,10 +159,11 @@ const SharedBrowserInner: React.FC<SharedBrowserProps> = ({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const ctxRef = useRef<CanvasRenderingContext2D | null>(null);
   const pendingFrameRef = useRef<PendingFrame | null>(null);
-  const readyBitmapRef = useRef<{ bitmap: ImageBitmap; receivedAtMs?: number } | null>(null);
+  const readyBitmapRef = useRef<{ bitmap: ImageBitmap; receivedAtMs?: number; serverTsMs?: number } | null>(null);
   const decodeInFlightRef = useRef(false);
   const renderEpochRef = useRef(0);
   const rafIdRef = useRef<number | null>(null);
+  const lastTelemetryDropSnapRef = useRef(0);
   const videoPerfRef = useRef<{
     startedAtMs: number;
     lastReceivedAtMs: number;
@@ -364,8 +366,8 @@ const SharedBrowserInner: React.FC<SharedBrowserProps> = ({
         return;
       }
       const containerAspect = containerSize.width / Math.max(1, containerSize.height);
-      const maxTargetW = containerSize.width >= 1360 && containerSize.height >= 760 ? 1600 : 1280;
-      const maxTargetH = containerSize.width >= 1360 && containerSize.height >= 760 ? 900 : 720;
+      const maxTargetW = 1280;
+      const maxTargetH = 720;
       let targetW = Math.min(maxTargetW, Math.max(960, Math.round(containerSize.width / 2) * 2));
       let targetH = Math.max(540, Math.min(maxTargetH, Math.round((targetW / containerAspect) / 2) * 2));
       if (targetH > maxTargetH) {
@@ -401,7 +403,7 @@ const SharedBrowserInner: React.FC<SharedBrowserProps> = ({
       const ready = readyBitmapRef.current;
       if (!ready) return;
       readyBitmapRef.current = null;
-      const { bitmap, receivedAtMs } = ready;
+      const { bitmap, receivedAtMs, serverTsMs } = ready;
       try {
         const canvas = canvasRef.current;
         if (canvas) {
@@ -423,6 +425,10 @@ const SharedBrowserInner: React.FC<SharedBrowserProps> = ({
           setHasFrame((prev) => (prev ? prev : true));
 
           const nowMs = performance.now();
+          if (typeof serverTsMs === 'number' && serverTsMs > 0) {
+            latestVideoTsRef.current = serverTsMs;
+            audioPlayerRef.current?.notifyVideoPainted(serverTsMs, nowMs);
+          }
           const p = videoPerfRef.current;
           if (p.startedAtMs <= 0) {
             p.startedAtMs = nowMs;
@@ -487,7 +493,7 @@ const SharedBrowserInner: React.FC<SharedBrowserProps> = ({
             prevReady.bitmap.close();
             p.droppedFrames += 1;
           }
-          readyBitmapRef.current = { bitmap, receivedAtMs: next.receivedAtMs };
+          readyBitmapRef.current = { bitmap, receivedAtMs: next.receivedAtMs, serverTsMs: next.serverTsMs };
           bitmap = null;
           scheduleCanvasPaint();
         } catch {
@@ -526,8 +532,8 @@ const SharedBrowserInner: React.FC<SharedBrowserProps> = ({
     audioSocketRef.current = audioClient;
 
     const handleIncomingFrame = (frame: BrowserFramePayload) => {
-      if (frame.timestampMs) {
-        latestVideoTsRef.current = frame.timestampMs;
+      if (typeof document !== 'undefined' && document.hidden) {
+        return;
       }
       const recvNow = performance.now();
       const byteLen = frame.binaryData
@@ -553,6 +559,7 @@ const SharedBrowserInner: React.FC<SharedBrowserProps> = ({
         width: frame.width,
         height: frame.height,
         tabId: frame.tabId,
+        serverTsMs: frame.timestampMs,
         receivedAtMs: recvNow,
         byteLength: byteLen,
       };
@@ -679,6 +686,57 @@ const SharedBrowserInner: React.FC<SharedBrowserProps> = ({
     window.addEventListener('keydown', unlockOnGesture, { capture: true, passive: true });
     window.addEventListener('touchstart', unlockOnGesture, { capture: true, passive: true });
 
+    const getAdaptiveMaxWidth = () => {
+      const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+      const isCoarse = typeof window !== 'undefined' && Boolean(window.matchMedia?.('(pointer: coarse)')?.matches);
+      if (vw <= 640 || (isCoarse && vw <= 768)) return 854;
+      if (vw <= 1024 || isCoarse) return 960;
+      return 1280;
+    };
+
+    const sendTelemetryNow = () => {
+      const p = videoPerfRef.current;
+      const dropDelta = Math.max(0, p.droppedFrames - lastTelemetryDropSnapRef.current);
+      lastTelemetryDropSnapRef.current = p.droppedFrames;
+      const decAvg = p.decodeCount > 0 ? Number((p.decodeTotalMs / p.decodeCount).toFixed(2)) : 0;
+      client.sendTelemetry({
+        maxWidth: getAdaptiveMaxWidth(),
+        decodeAvgMs: decAvg,
+        dropped: dropDelta,
+        hidden: typeof document !== 'undefined' ? Boolean(document.hidden) : false,
+      });
+    };
+
+    const telemetryTimer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && !document.hidden) {
+        sendTelemetryNow();
+      }
+    }, 2000);
+
+    const onVisibilityChange = () => {
+      const hidden = typeof document !== 'undefined' ? Boolean(document.hidden) : false;
+      if (hidden) {
+        renderEpochRef.current += 1;
+        pendingFrameRef.current = null;
+        if (rafIdRef.current !== null) {
+          window.cancelAnimationFrame(rafIdRef.current);
+          rafIdRef.current = null;
+        }
+        if (readyBitmapRef.current) {
+          readyBitmapRef.current.bitmap.close();
+          readyBitmapRef.current = null;
+        }
+        audioPlayer.setTabHidden(true);
+      } else {
+        renderEpochRef.current += 1;
+        pendingFrameRef.current = null;
+        audioPlayer.setTabHidden(false);
+        void audioPlayer.unlock().catch(() => {});
+      }
+      sendTelemetryNow();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
     const releaseOutsidePointer = () => {
       const ps = pointerStateRef.current;
       if (ps.active) {
@@ -720,6 +778,8 @@ const SharedBrowserInner: React.FC<SharedBrowserProps> = ({
       window.removeEventListener('pointerdown', unlockOnGesture, { capture: true });
       window.removeEventListener('keydown', unlockOnGesture, { capture: true });
       window.removeEventListener('touchstart', unlockOnGesture, { capture: true });
+      window.clearInterval(telemetryTimer);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('mouseup', releaseOutsidePointer);
       renderEpochRef.current += 1;
       if (rafIdRef.current !== null) {

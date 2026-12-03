@@ -361,6 +361,17 @@ export class BrowserSocketClient {
     }
   }
 
+  sendTelemetry(telemetry: {
+    maxWidth?: number;
+    decodeAvgMs?: number;
+    dropped?: number;
+    hidden?: boolean;
+  }) {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({ type: 'CLIENT_TELEMETRY', ...telemetry }));
+    }
+  }
+
   disconnect() {
     this.closedByUser = true;
     if (this.reconnectTimer) {
