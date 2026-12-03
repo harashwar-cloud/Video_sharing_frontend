@@ -95,6 +95,7 @@ export const Room: React.FC = () => {
   const videoFileInputRef = useRef<HTMLInputElement>(null);
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const localVideoObjectUrlRef = useRef<string | null>(null);
+  const lastSentLocRef = useRef<{ lat: number; lng: number; sentAt: number } | null>(null);
 
   // Room states
   const [room, setRoom] = useState<any>(null);
@@ -261,7 +262,18 @@ export const Room: React.FC = () => {
       onChat: (msg) => { setChatMessages((prev) => [...prev, msg]); },
       onParticipants: (members) => { setParticipants(members); },
       onLocation: (loc) => {
-        setViewerLocations((prev) => ({ ...prev, [loc.username]: loc }));
+        setViewerLocations((prev) => {
+          const cur = prev[loc.username];
+          if (
+            cur &&
+            cur.latitude === loc.latitude &&
+            cur.longitude === loc.longitude &&
+            cur.lastUpdated === loc.lastUpdated
+          ) {
+            return prev;
+          }
+          return { ...prev, [loc.username]: loc };
+        });
       },
       onTyping: (typer, status) => {
         if (typer === username) return;
@@ -277,33 +289,67 @@ export const Room: React.FC = () => {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [roomCode, roomJoined]);
 
-  // Location Reporting
+  // Location Reporting (skip duplicate sends unless coordinates changed or 60s heartbeat elapsed)
   useEffect(() => {
+    if (!roomJoined) return;
+    const maybeSendLocation = (lat: number, lng: number) => {
+      const client = socketClientRef.current;
+      if (!client || !client.isConnected()) return;
+      const now = Date.now();
+      const last = lastSentLocRef.current;
+      const moved =
+        !last ||
+        Math.abs(lat - last.lat) > 0.0001 ||
+        Math.abs(lng - last.lng) > 0.0001;
+      const heartbeatDue = !last || now - last.sentAt >= 60000;
+      if (!moved && !heartbeatDue) return;
+      if (client.sendLocationUpdate(lat, lng)) {
+        lastSentLocRef.current = { lat, lng, sentAt: now };
+      }
+    };
     const reportLocation = () => {
-      if (!socketClientRef.current) return;
+      if (!socketClientRef.current?.isConnected()) return;
       if (useMockLocation) {
         const mock = MOCK_LOCATIONS[selectedMockIndex];
-        socketClientRef.current.sendLocationUpdate(mock.lat, mock.lng);
+        maybeSendLocation(mock.lat, mock.lng);
       } else {
         if (navigator.geolocation) {
           navigator.geolocation.getCurrentPosition(
-            (pos) => { socketClientRef.current?.sendLocationUpdate(pos.coords.latitude, pos.coords.longitude); },
+            (pos) => { maybeSendLocation(pos.coords.latitude, pos.coords.longitude); },
             () => { console.warn('GPS permission denied.'); }
           );
         }
       }
     };
+    lastSentLocRef.current = null;
     reportLocation();
+    const retryTimer = setTimeout(reportLocation, 1500);
     const interval = setInterval(reportLocation, 10000);
-    return () => clearInterval(interval);
-  }, [useMockLocation, selectedMockIndex]);
+    return () => {
+      clearTimeout(retryTimer);
+      clearInterval(interval);
+    };
+  }, [roomJoined, useMockLocation, selectedMockIndex]);
 
-  // Poll Analytics
+  // Poll Analytics (skip state update when values haven't changed or tab is hidden)
   useEffect(() => {
     const fetchStats = async () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       try {
         const stats = await api.getAnalytics(roomCode);
-        setAnalytics(stats);
+        setAnalytics((prev: any) => {
+          if (
+            prev &&
+            prev.activeViewers === stats.activeViewers &&
+            prev.peakUsers === stats.peakUsers &&
+            prev.playbackStatus === stats.playbackStatus &&
+            Math.round(Number(prev.averageLatency || 0) * 10) ===
+              Math.round(Number(stats.averageLatency || 0) * 10)
+          ) {
+            return prev;
+          }
+          return stats;
+        });
       } catch { /* silent */ }
     };
     const interval = setInterval(fetchStats, 5000);

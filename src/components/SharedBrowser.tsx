@@ -54,6 +54,8 @@ interface PendingFrame {
   width: number;
   height: number;
   tabId: string;
+  receivedAtMs?: number;
+  byteLength?: number;
 }
 
 function base64ToBlob(b64: string, mimeType: string): Blob {
@@ -72,7 +74,7 @@ function base64ToBlob(b64: string, mimeType: string): Blob {
   return new Blob([bytes], { type: mimeType });
 }
 
-export const SharedBrowser: React.FC<SharedBrowserProps> = ({
+const SharedBrowserInner: React.FC<SharedBrowserProps> = ({
   roomCode,
   username,
   hostUsername,
@@ -156,10 +158,45 @@ export const SharedBrowser: React.FC<SharedBrowserProps> = ({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const ctxRef = useRef<CanvasRenderingContext2D | null>(null);
   const pendingFrameRef = useRef<PendingFrame | null>(null);
-  const readyBitmapRef = useRef<ImageBitmap | null>(null);
+  const readyBitmapRef = useRef<{ bitmap: ImageBitmap; receivedAtMs?: number } | null>(null);
   const decodeInFlightRef = useRef(false);
   const renderEpochRef = useRef(0);
   const rafIdRef = useRef<number | null>(null);
+  const videoPerfRef = useRef<{
+    startedAtMs: number;
+    lastReceivedAtMs: number;
+    fpsWindowStartMs: number;
+    fpsWindowFrames: number;
+    currentFps: number;
+    avgFps: number;
+    receivedFrames: number;
+    displayedFrames: number;
+    droppedFrames: number;
+    bytesTotal: number;
+    decodeTotalMs: number;
+    decodeCount: number;
+    pipelineTotalMs: number;
+    pipelineCount: number;
+    interFrameTotalMs: number;
+    interFrameCount: number;
+  }>({
+    startedAtMs: 0,
+    lastReceivedAtMs: 0,
+    fpsWindowStartMs: 0,
+    fpsWindowFrames: 0,
+    currentFps: 0,
+    avgFps: 0,
+    receivedFrames: 0,
+    displayedFrames: 0,
+    droppedFrames: 0,
+    bytesTotal: 0,
+    decodeTotalMs: 0,
+    decodeCount: 0,
+    pipelineTotalMs: 0,
+    pipelineCount: 0,
+    interFrameTotalMs: 0,
+    interFrameCount: 0,
+  });
   const wheelAccumRef = useRef<{ dx: number; dy: number; timer: number | null }>({
     dx: 0,
     dy: 0,
@@ -181,9 +218,22 @@ export const SharedBrowser: React.FC<SharedBrowserProps> = ({
   );
   const baseViewportRef = useRef<{ width: number; height: number } | null>(null);
   const wasFocusModeRef = useRef(false);
-  const pointerStateRef = useRef<{ active: boolean; button: 'left' | 'middle' | 'right' }>({
+  const pointerStateRef = useRef<{
+    active: boolean;
+    promoted: boolean;
+    button: 'left' | 'middle' | 'right';
+    downX: number;
+    downY: number;
+    clickCount: number;
+    promoteTimer: number | null;
+  }>({
     active: false,
+    promoted: false,
     button: 'left',
+    downX: 0,
+    downY: 0,
+    clickCount: 1,
+    promoteTimer: null,
   });
   const suppressNextClickRef = useRef(false);
   const mouseMoveRef = useRef<{
@@ -280,8 +330,12 @@ export const SharedBrowser: React.FC<SharedBrowserProps> = ({
     if (!el) return;
     const updateSize = () => {
       const rect = el.getBoundingClientRect();
-      if (rect.width > 0 && rect.height > 0) {
-        setContainerSize({ width: rect.width, height: rect.height });
+      const nextW = Math.round(rect.width);
+      const nextH = Math.round(rect.height);
+      if (nextW > 0 && nextH > 0) {
+        setContainerSize((prev) =>
+          prev.width === nextW && prev.height === nextH ? prev : { width: nextW, height: nextH }
+        );
       }
     };
     updateSize();
@@ -325,13 +379,29 @@ export const SharedBrowser: React.FC<SharedBrowserProps> = ({
     return () => window.clearTimeout(timer);
   }, [focusMode, containerSize.width, containerSize.height, wsConnected, canControl, remoteWidth, remoteHeight]);
 
+  const syncVideoTelemetry = useCallback(() => {
+    const p = videoPerfRef.current;
+    (window as unknown as { __ssVideoTelemetry?: Record<string, number> }).__ssVideoTelemetry = {
+      currentFps: Number(p.currentFps.toFixed(2)),
+      avgFps: Number(p.avgFps.toFixed(2)),
+      avgFrameBytes: p.receivedFrames > 0 ? Math.round(p.bytesTotal / p.receivedFrames) : 0,
+      receivedFrames: p.receivedFrames,
+      displayedFrames: p.displayedFrames,
+      droppedFrames: p.droppedFrames,
+      avgDecodeMs: p.decodeCount > 0 ? Number((p.decodeTotalMs / p.decodeCount).toFixed(2)) : 0,
+      avgPipelineMs: p.pipelineCount > 0 ? Number((p.pipelineTotalMs / p.pipelineCount).toFixed(2)) : 0,
+      avgInterFrameMs: p.interFrameCount > 0 ? Number((p.interFrameTotalMs / p.interFrameCount).toFixed(2)) : 0,
+    };
+  }, []);
+
   const scheduleCanvasPaint = useCallback(() => {
     if (rafIdRef.current !== null) return;
     rafIdRef.current = window.requestAnimationFrame(() => {
       rafIdRef.current = null;
-      const bitmap = readyBitmapRef.current;
-      if (!bitmap) return;
+      const ready = readyBitmapRef.current;
+      if (!ready) return;
       readyBitmapRef.current = null;
+      const { bitmap, receivedAtMs } = ready;
       try {
         const canvas = canvasRef.current;
         if (canvas) {
@@ -351,12 +421,36 @@ export const SharedBrowser: React.FC<SharedBrowserProps> = ({
           }
           ctx?.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
           setHasFrame((prev) => (prev ? prev : true));
+
+          const nowMs = performance.now();
+          const p = videoPerfRef.current;
+          if (p.startedAtMs <= 0) {
+            p.startedAtMs = nowMs;
+            p.fpsWindowStartMs = nowMs;
+          }
+          p.displayedFrames += 1;
+          p.fpsWindowFrames += 1;
+          const totalElapsedS = Math.max(0.001, (nowMs - p.startedAtMs) / 1000);
+          p.avgFps = p.displayedFrames / totalElapsedS;
+          const winElapsedS = (nowMs - p.fpsWindowStartMs) / 1000;
+          if (winElapsedS >= 0.5) {
+            p.currentFps = p.fpsWindowFrames / winElapsedS;
+            p.fpsWindowStartMs = nowMs;
+            p.fpsWindowFrames = 0;
+          } else if (p.currentFps === 0) {
+            p.currentFps = p.avgFps;
+          }
+          if (typeof receivedAtMs === 'number' && receivedAtMs > 0) {
+            p.pipelineTotalMs += Math.max(0, nowMs - receivedAtMs);
+            p.pipelineCount += 1;
+          }
+          syncVideoTelemetry();
         }
       } finally {
         bitmap.close();
       }
     });
-  }, []);
+  }, [syncVideoTelemetry]);
 
   const drainDecodeQueue = useCallback(async () => {
     if (decodeInFlightRef.current) return;
@@ -369,23 +463,31 @@ export const SharedBrowser: React.FC<SharedBrowserProps> = ({
 
         let bitmap: ImageBitmap | null = null;
         try {
+          const decStart = performance.now();
           const mime = next.format === 'webp' ? 'image/webp' : 'image/jpeg';
           const blob = next.binaryData
             ? new Blob([next.binaryData], { type: mime })
             : base64ToBlob(next.data || '', mime);
           bitmap = await createImageBitmap(blob);
+          const decMs = Math.max(0, performance.now() - decStart);
+          const p = videoPerfRef.current;
+          p.decodeTotalMs += decMs;
+          p.decodeCount += 1;
 
-          if (renderEpochRef.current !== epoch) {
+          if (renderEpochRef.current !== epoch || pendingFrameRef.current !== null) {
             bitmap.close();
             bitmap = null;
+            p.droppedFrames += 1;
+            syncVideoTelemetry();
             continue;
           }
 
           const prevReady = readyBitmapRef.current;
           if (prevReady) {
-            prevReady.close();
+            prevReady.bitmap.close();
+            p.droppedFrames += 1;
           }
-          readyBitmapRef.current = bitmap;
+          readyBitmapRef.current = { bitmap, receivedAtMs: next.receivedAtMs };
           bitmap = null;
           scheduleCanvasPaint();
         } catch {
@@ -399,7 +501,7 @@ export const SharedBrowser: React.FC<SharedBrowserProps> = ({
         void drainDecodeQueue();
       }
     }
-  }, [scheduleCanvasPaint]);
+  }, [scheduleCanvasPaint, syncVideoTelemetry]);
 
   const scheduleFrameRender = useCallback(() => {
     void drainDecodeQueue();
@@ -427,6 +529,23 @@ export const SharedBrowser: React.FC<SharedBrowserProps> = ({
       if (frame.timestampMs) {
         latestVideoTsRef.current = frame.timestampMs;
       }
+      const recvNow = performance.now();
+      const byteLen = frame.binaryData
+        ? frame.binaryData.byteLength
+        : frame.data
+          ? Math.floor((frame.data.length * 3) / 4)
+          : 0;
+      const p = videoPerfRef.current;
+      if (p.lastReceivedAtMs > 0) {
+        p.interFrameTotalMs += Math.max(0, recvNow - p.lastReceivedAtMs);
+        p.interFrameCount += 1;
+      }
+      p.lastReceivedAtMs = recvNow;
+      p.receivedFrames += 1;
+      p.bytesTotal += byteLen;
+      if (pendingFrameRef.current !== null) {
+        p.droppedFrames += 1;
+      }
       pendingFrameRef.current = {
         data: frame.data,
         binaryData: frame.binaryData,
@@ -434,6 +553,8 @@ export const SharedBrowser: React.FC<SharedBrowserProps> = ({
         width: frame.width,
         height: frame.height,
         tabId: frame.tabId,
+        receivedAtMs: recvNow,
+        byteLength: byteLen,
       };
       scheduleFrameRender();
     };
@@ -454,6 +575,62 @@ export const SharedBrowser: React.FC<SharedBrowserProps> = ({
         setWorkerOnline(true);
         setWorkerNotice('');
         setErrorMsg('');
+      },
+      onStats: (stats) => {
+        setSessionState((prev) => {
+          if (!prev) return prev;
+          if (
+            prev.stats.adsBlocked === stats.adsBlocked &&
+            prev.stats.trackersBlocked === stats.trackersBlocked &&
+            prev.stats.popupsBlocked === stats.popupsBlocked
+          ) {
+            return prev;
+          }
+          return { ...prev, stats };
+        });
+      },
+      onTabUpdate: (upd) => {
+        setSessionState((prev) => {
+          if (!prev) return prev;
+          if (!wasFocusModeRef.current && upd.viewport?.width && upd.viewport?.height) {
+            baseViewportRef.current = { width: upd.viewport.width, height: upd.viewport.height };
+          }
+          const sameTabs =
+            prev.activeTabId === upd.activeTabId &&
+            prev.tabs.length === upd.tabs.length &&
+            prev.tabs.every((t, idx) => {
+              const nt = upd.tabs[idx];
+              return (
+                t.tabId === nt.tabId &&
+                t.url === nt.url &&
+                t.title === nt.title &&
+                t.loading === nt.loading &&
+                t.canGoBack === nt.canGoBack &&
+                t.canGoForward === nt.canGoForward &&
+                t.error === nt.error
+              );
+            }) &&
+            (!upd.viewport ||
+              (prev.viewport.width === upd.viewport.width &&
+                prev.viewport.height === upd.viewport.height));
+          if (sameTabs) return prev;
+          return {
+            ...prev,
+            activeTabId: upd.activeTabId,
+            tabs: upd.tabs,
+            viewport: upd.viewport || prev.viewport,
+          };
+        });
+      },
+      onHistoryEntry: (entry) => {
+        setSessionState((prev) => {
+          if (!prev) return prev;
+          if (prev.history[0]?.id === entry.id) return prev;
+          return { ...prev, history: [entry, ...prev.history].slice(0, 200) };
+        });
+      },
+      onHistoryClear: () => {
+        setSessionState((prev) => (prev && prev.history.length > 0 ? { ...prev, history: [] } : prev));
       },
       onFrame: handleIncomingFrame,
       onCursor: (cursor) => {
@@ -503,17 +680,37 @@ export const SharedBrowser: React.FC<SharedBrowserProps> = ({
     window.addEventListener('touchstart', unlockOnGesture, { capture: true, passive: true });
 
     const releaseOutsidePointer = () => {
-      if (pointerStateRef.current.active) {
-        const btn = pointerStateRef.current.button;
-        pointerStateRef.current.active = false;
+      const ps = pointerStateRef.current;
+      if (ps.active) {
+        if (ps.promoteTimer !== null) {
+          window.clearTimeout(ps.promoteTimer);
+          ps.promoteTimer = null;
+        }
+        const wasPromoted = ps.promoted;
+        const btn = ps.button;
+        const downX = ps.downX;
+        const downY = ps.downY;
+        const clickCount = ps.clickCount;
+        ps.active = false;
+        ps.promoted = false;
         if (canControlRef.current) {
-          socketRef.current?.sendAction({
-            action: 'mouse_up',
-            x: mouseMoveRef.current.x,
-            y: mouseMoveRef.current.y,
-            button: btn,
-            clickCount: 1,
-          });
+          if (wasPromoted) {
+            socketRef.current?.sendAction({
+              action: 'mouse_up',
+              x: mouseMoveRef.current.x,
+              y: mouseMoveRef.current.y,
+              button: btn,
+              clickCount: 1,
+            });
+          } else {
+            socketRef.current?.sendAction({
+              action: 'click',
+              x: downX,
+              y: downY,
+              button: btn,
+              clickCount,
+            });
+          }
         }
       }
     };
@@ -530,7 +727,7 @@ export const SharedBrowser: React.FC<SharedBrowserProps> = ({
         rafIdRef.current = null;
       }
       if (readyBitmapRef.current) {
-        readyBitmapRef.current.close();
+        readyBitmapRef.current.bitmap.close();
         readyBitmapRef.current = null;
       }
       ctxRef.current = null;
@@ -541,6 +738,10 @@ export const SharedBrowser: React.FC<SharedBrowserProps> = ({
       if (moveAcc.timer !== null) {
         window.clearTimeout(moveAcc.timer);
         moveAcc.timer = null;
+      }
+      if (pointerStateRef.current.promoteTimer !== null) {
+        window.clearTimeout(pointerStateRef.current.promoteTimer);
+        pointerStateRef.current.promoteTimer = null;
       }
       pendingFrameRef.current = null;
       client.disconnect();
@@ -573,6 +774,21 @@ export const SharedBrowser: React.FC<SharedBrowserProps> = ({
           acc.dy = 0;
           acc.timer = null;
           if (dx !== 0 || dy !== 0) {
+            const ps = pointerStateRef.current;
+            if (ps.active && !ps.promoted) {
+              if (ps.promoteTimer !== null) {
+                window.clearTimeout(ps.promoteTimer);
+                ps.promoteTimer = null;
+              }
+              ps.promoted = true;
+              socketRef.current?.sendAction({
+                action: 'mouse_down',
+                x: ps.downX,
+                y: ps.downY,
+                button: ps.button,
+                clickCount: ps.clickCount,
+              });
+            }
             socketRef.current?.sendAction({ action: 'wheel', deltaX: dx, deltaY: dy });
           }
         }, 60);
@@ -592,7 +808,7 @@ export const SharedBrowser: React.FC<SharedBrowserProps> = ({
       rafIdRef.current = null;
     }
     if (readyBitmapRef.current) {
-      readyBitmapRef.current.close();
+      readyBitmapRef.current.bitmap.close();
       readyBitmapRef.current = null;
     }
     setHasFrame(false);
@@ -689,18 +905,64 @@ export const SharedBrowser: React.FC<SharedBrowserProps> = ({
     }
   };
 
+  const promotePendingPointerDown = () => {
+    const ps = pointerStateRef.current;
+    if (ps.promoteTimer !== null) {
+      window.clearTimeout(ps.promoteTimer);
+      ps.promoteTimer = null;
+    }
+    if (ps.active && !ps.promoted) {
+      ps.promoted = true;
+      if (canControlRef.current) {
+        mouseMoveRef.current.sentX = ps.downX;
+        mouseMoveRef.current.sentY = ps.downY;
+        socketRef.current?.sendAction({
+          action: 'mouse_down',
+          x: ps.downX,
+          y: ps.downY,
+          button: ps.button,
+          clickCount: ps.clickCount,
+        });
+      }
+    }
+  };
+
   const handleViewportMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
     if (!canControl) return;
     const { x, y } = mapCoords(e);
     const mm = mouseMoveRef.current;
+    const ps = pointerStateRef.current;
     mm.x = x;
     mm.y = y;
 
-    if (!pointerStateRef.current.active && Math.hypot(x - mm.sentX, y - mm.sentY) < 8) {
+    if (ps.active && (e.buttons & 7) === 0) {
+      // Recover cleanly if mouse button was released outside browser focus
+      if (ps.promoteTimer !== null) {
+        window.clearTimeout(ps.promoteTimer);
+        ps.promoteTimer = null;
+      }
+      ps.active = false;
+      ps.promoted = false;
+    }
+
+    if (ps.active && !ps.promoted) {
+      if (Math.hypot(x - ps.downX, y - ps.downY) < 5) {
+        return;
+      }
+      promotePendingPointerDown();
+      cancelPendingMouseMove();
+      mm.lastSentAt = performance.now();
+      mm.sentX = x;
+      mm.sentY = y;
+      socketRef.current?.sendAction({ action: 'mouse_move', x, y });
       return;
     }
 
-    const minInterval = pointerStateRef.current.active ? 45 : 180;
+    if (!ps.active && mm.timer === null && Math.hypot(x - mm.sentX, y - mm.sentY) < 3) {
+      return;
+    }
+
+    const minInterval = ps.active ? 35 : 55;
     const now = performance.now();
     const elapsed = now - mm.lastSentAt;
     if (elapsed >= minInterval) {
@@ -730,27 +992,67 @@ export const SharedBrowser: React.FC<SharedBrowserProps> = ({
     if (!canControl) return;
     e.preventDefault();
     cancelPendingMouseMove();
+    promotePendingPointerDown();
     const { x, y } = mapCoords(e);
     const button = mapButtonName(e.button);
     const clickCount = Math.max(1, Math.min(3, e.detail || 1));
     mouseMoveRef.current.x = x;
     mouseMoveRef.current.y = y;
-    pointerStateRef.current = { active: true, button };
-    sendAction({ action: 'mouse_down', x, y, button, clickCount });
+    const promoteTimer = window.setTimeout(() => {
+      if (pointerStateRef.current.promoteTimer === promoteTimer) {
+        pointerStateRef.current.promoteTimer = null;
+        promotePendingPointerDown();
+      }
+    }, 135);
+    pointerStateRef.current = {
+      active: true,
+      promoted: false,
+      button,
+      downX: x,
+      downY: y,
+      clickCount,
+      promoteTimer,
+    };
   };
 
   const handleViewportMouseUp = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    if (!canControl || !pointerStateRef.current.active) return;
+    const ps = pointerStateRef.current;
+    if (!canControl || !ps.active) return;
     cancelPendingMouseMove();
+    if (ps.promoteTimer !== null) {
+      window.clearTimeout(ps.promoteTimer);
+      ps.promoteTimer = null;
+    }
     const { x, y } = mapCoords(e);
     const button = mapButtonName(e.button);
-    const clickCount = Math.max(1, Math.min(3, e.detail || 1));
-    pointerStateRef.current.active = false;
+    const clickCount = Math.max(1, Math.min(3, e.detail || ps.clickCount || 1));
+    const wasPromoted = ps.promoted;
+    const movedDist = Math.hypot(x - ps.downX, y - ps.downY);
+    ps.active = false;
+    ps.promoted = false;
     suppressNextClickRef.current = true;
     window.setTimeout(() => {
       suppressNextClickRef.current = false;
     }, 0);
-    sendAction({ action: 'mouse_up', x, y, button, clickCount });
+    mouseMoveRef.current.x = x;
+    mouseMoveRef.current.y = y;
+    mouseMoveRef.current.sentX = x;
+    mouseMoveRef.current.sentY = y;
+
+    if (!wasPromoted && movedDist < 5) {
+      sendAction({ action: 'click', x, y, button, clickCount });
+    } else {
+      if (!wasPromoted) {
+        sendAction({
+          action: 'mouse_down',
+          x: ps.downX,
+          y: ps.downY,
+          button: ps.button,
+          clickCount: ps.clickCount,
+        });
+      }
+      sendAction({ action: 'mouse_up', x, y, button, clickCount });
+    }
   };
 
   const handleViewportClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -776,6 +1078,7 @@ export const SharedBrowser: React.FC<SharedBrowserProps> = ({
     if (batch.text) {
       const text = batch.text;
       batch.text = '';
+      promotePendingPointerDown();
       sendAction({ action: 'type_text', text });
     }
   };
@@ -784,6 +1087,7 @@ export const SharedBrowser: React.FC<SharedBrowserProps> = ({
     if (!canControl) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     e.preventDefault();
+    promotePendingPointerDown();
 
     if (e.key.length === 1) {
       const batch = typeBatchRef.current;
@@ -1352,6 +1656,7 @@ export const SharedBrowser: React.FC<SharedBrowserProps> = ({
             }}
             onMouseLeave={() => {
               cancelPendingMouseMove();
+              promotePendingPointerDown();
               remoteCursorRef.current = 'default';
               if (canvasRef.current) {
                 canvasRef.current.style.cursor = 'default';
@@ -1712,3 +2017,5 @@ export const SharedBrowser: React.FC<SharedBrowserProps> = ({
     </div>
   );
 };
+
+export const SharedBrowser = React.memo(SharedBrowserInner);

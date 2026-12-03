@@ -162,6 +162,14 @@ export class BrowserSocketClient {
     onConnectionChange?: (connected: boolean) => void;
     onWorkerStatus?: (connected: boolean, message?: string) => void;
     onState?: (state: BrowserSessionState) => void;
+    onStats?: (stats: BrowserSessionState['stats']) => void;
+    onTabUpdate?: (update: {
+      activeTabId: string | null;
+      tabs: BrowserTabInfo[];
+      viewport?: { width: number; height: number };
+    }) => void;
+    onHistoryEntry?: (entry: BrowserHistoryEntry) => void;
+    onHistoryClear?: () => void;
     onFrame?: (frame: BrowserFramePayload) => void;
     onCursor?: (cursor: string) => void;
     onPermissions?: (perms: BrowserPermissions) => void;
@@ -256,6 +264,28 @@ export class BrowserSocketClient {
               this.callbacks.onPermissions?.(msg.permissions);
             }
             break;
+          case 'STATS_UPDATE':
+            if (msg.stats) {
+              this.callbacks.onStats?.(msg.stats as BrowserSessionState['stats']);
+            }
+            break;
+          case 'TAB_UPDATE':
+            if (Array.isArray(msg.tabs)) {
+              this.callbacks.onTabUpdate?.({
+                activeTabId: msg.activeTabId ?? null,
+                tabs: msg.tabs as BrowserTabInfo[],
+                viewport: msg.viewport,
+              });
+            }
+            break;
+          case 'HISTORY_ENTRY':
+            if (msg.entry) {
+              this.callbacks.onHistoryEntry?.(msg.entry as BrowserHistoryEntry);
+            }
+            break;
+          case 'HISTORY_CLEAR':
+            this.callbacks.onHistoryClear?.();
+            break;
           case 'FRAME':
             this.callbacks.onFrame?.({
               data: msg.data,
@@ -318,7 +348,16 @@ export class BrowserSocketClient {
 
   sendAction(payload: Record<string, any>) {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify({ type: 'ACTION', payload }));
+      const clientSentAtMs = Date.now();
+      const perfTarget = window as unknown as {
+        __ssLastInputSent?: { action: string; clientSentAtMs: number; perfMs: number };
+      };
+      perfTarget.__ssLastInputSent = {
+        action: String(payload?.action || 'unknown'),
+        clientSentAtMs,
+        perfMs: typeof performance !== 'undefined' ? performance.now() : clientSentAtMs,
+      };
+      this.ws.send(JSON.stringify({ type: 'ACTION', payload, clientSentAtMs }));
     }
   }
 

@@ -155,8 +155,12 @@ export class RoomSocketClient {
     }
   }
 
+  isConnected(): boolean {
+    return Boolean(this.client?.connected);
+  }
+
   // Publish location coordinate updates
-  sendLocationUpdate(latitude: number, longitude: number) {
+  sendLocationUpdate(latitude: number, longitude: number): boolean {
     if (this.client?.connected) {
       this.client.publish({
         destination: `/app/room/${this.roomCode}/location`,
@@ -165,7 +169,9 @@ export class RoomSocketClient {
           longitude,
         }),
       });
+      return true;
     }
+    return false;
   }
 
   // Send typing notifications
