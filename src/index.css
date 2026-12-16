@@ -1,0 +1,323 @@
+@layer reset, theme, base, astryx-base, astryx-theme, components, utilities;
+
+@import "tailwindcss";
+@import "@astryxdesign/core/reset.css";
+@import "@astryxdesign/core/astryx.css";
+
+/* Leaflet maps styling */
+@import "leaflet/dist/leaflet.css";
+
+/* ── Movbee Three-Layer Design Token Architecture (Astryx-Aligned Light & Dark) ── */
+:root {
+  color-scheme: light dark;
+
+  &:has(> head > meta[name="color-scheme"][content="dark"]) {
+    color-scheme: dark;
+  }
+
+  &:has(> head > meta[name="color-scheme"][content="light"]) {
+    color-scheme: light;
+  }
+
+  /* 1. Primitive & Reference Light/Dark Media Surface Ramp */
+  --mb-bg-canvas: light-dark(#f4f6fa, #090b10);
+  --mb-bg-nav: light-dark(#ffffff, #11141b);
+  --mb-bg-sidebar: light-dark(#f8fafc, #10131a);
+  --mb-bg-surface: light-dark(#ffffff, #181b24);
+  --mb-bg-elevated: light-dark(#eef2f7, #20232d);
+  --mb-bg-elevated-glass: light-dark(rgba(255, 255, 255, 0.94), rgba(32, 35, 45, 0.94));
+  --mb-bg-muted: light-dark(#e8edf4, #20232d);
+  --mb-bg-input: light-dark(#ffffff, #0d111a);
+  --mb-bg-stage: #000000;
+  --mb-bg-scrim: light-dark(rgba(15, 23, 42, 0.45), rgba(5, 7, 11, 0.78));
+
+  /* 2. Brand & Action Colors */
+  --mb-accent-primary: light-dark(#be123c, #e11d48);
+  --mb-accent-primary-hover: light-dark(#9f1239, #be123c);
+  --mb-accent-secondary: light-dark(#7c3aed, #8b5cf6);
+  --mb-accent-control: light-dark(#1d4ed8, #2563eb);
+  --mb-accent-control-hover: light-dark(#1e40af, #1d4ed8);
+  --mb-accent-soft: light-dark(rgba(37, 99, 235, 0.12), rgba(37, 99, 235, 0.16));
+  --mb-brand-soft: light-dark(rgba(225, 29, 72, 0.11), rgba(225, 29, 72, 0.16));
+  --mb-purple-soft: light-dark(rgba(139, 92, 246, 0.11), rgba(139, 92, 246, 0.16));
+
+  /* 3. Text & Foreground Hierarchy (WCAG AA >= 4.5:1) */
+  --mb-text-primary: light-dark(#0f172a, #ffffff);
+  --mb-text-secondary: light-dark(#334155, #e4e4e7);
+  --mb-text-muted: light-dark(#475569, #a1a1aa);
+  --mb-text-placeholder: light-dark(#64748b, #71717a);
+  --mb-text-on-accent: #ffffff;
+
+  /* 4. Hairlines, Borders & Focus Rings */
+  --mb-border-subtle: light-dark(rgba(15, 23, 42, 0.09), rgba(255, 255, 255, 0.08));
+  --mb-border-default: light-dark(rgba(15, 23, 42, 0.16), rgba(255, 255, 255, 0.12));
+  --mb-border-strong: light-dark(rgba(15, 23, 42, 0.28), rgba(255, 255, 255, 0.2));
+  --mb-focus-ring: light-dark(#2563eb, #60a5fa);
+
+  /* 5. Semantic Status Colors */
+  --mb-status-success: light-dark(#047857, #34d399);
+  --mb-status-success-bg: light-dark(rgba(16, 185, 129, 0.12), rgba(16, 185, 129, 0.14));
+  --mb-status-success-border: light-dark(rgba(16, 185, 129, 0.34), rgba(16, 185, 129, 0.32));
+  --mb-status-warning: light-dark(#b45309, #fbbf24);
+  --mb-status-warning-bg: light-dark(rgba(245, 158, 11, 0.12), rgba(245, 158, 11, 0.14));
+  --mb-status-warning-border: light-dark(rgba(245, 158, 11, 0.35), rgba(245, 158, 11, 0.32));
+  --mb-status-error: light-dark(#b91c1c, #fca5a5);
+  --mb-status-error-bg: light-dark(rgba(239, 68, 68, 0.11), rgba(239, 68, 68, 0.14));
+  --mb-status-error-border: light-dark(rgba(239, 68, 68, 0.34), rgba(239, 68, 68, 0.32));
+
+  /* 6. Motion Tokens */
+  --mb-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --mb-duration-fast: 120ms;
+  --mb-duration-ui: 180ms;
+  --mb-duration-panel: 240ms;
+
+  /* 7. Scrollbar Tokens */
+  --mb-scrollbar-track: light-dark(#eef2f7, #090b10);
+  --mb-scrollbar-thumb: light-dark(#cbd5e1, #232b3e);
+  --mb-scrollbar-thumb-hover: light-dark(#94a3b8, #36425e);
+}
+
+html[data-theme='light'] {
+  color-scheme: light;
+}
+
+html[data-theme='dark'] {
+  color-scheme: dark;
+}
+
+@layer base {
+  body {
+    margin: 0;
+    background-color: var(--mb-bg-canvas);
+    color: var(--mb-text-primary);
+    font-family: var(--font-family-body, 'Inter', system-ui, -apple-system, sans-serif);
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overflow-x: hidden;
+  }
+
+  button:not(:disabled),
+  [role='button']:not([aria-disabled='true']) {
+    cursor: pointer;
+  }
+}
+
+/* Media player and remote browser viewport stay cinema-dark regardless of page scheme */
+.mb-media-stage {
+  color-scheme: dark;
+  --mb-text-primary: #ffffff;
+  --mb-text-secondary: #e4e4e7;
+  --mb-text-muted: #a1a1aa;
+  --mb-border-subtle: rgba(255, 255, 255, 0.12);
+}
+
+/* Scrollbar styling */
+:root {
+  scrollbar-color: var(--mb-scrollbar-thumb) var(--mb-scrollbar-track);
+}
+
+@supports not (scrollbar-color: auto) {
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: var(--mb-scrollbar-track);
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: var(--mb-scrollbar-thumb);
+    border-radius: 4px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--mb-scrollbar-thumb-hover);
+  }
+}
+
+/* Leaflet map adjustment (adapts to light and dark modes) */
+.leaflet-container {
+  background: var(--mb-bg-elevated) !important;
+}
+
+html[data-theme='dark'] .dark-map .leaflet-tile {
+  filter: invert(100%) hue-rotate(180deg) brightness(85%) contrast(90%);
+}
+
+html[data-theme='dark'] .leaflet-bar a {
+  background-color: #161b29 !important;
+  color: #f8fafc !important;
+  border-bottom: 1px solid #263044 !important;
+}
+
+html[data-theme='dark'] .leaflet-bar a:hover {
+  background-color: #263044 !important;
+}
+
+/* Reusable Movbee Surface Tokens */
+.mb-surface,
+.glass-panel {
+  background-color: var(--mb-bg-surface);
+  border: 1px solid var(--mb-border-subtle);
+  box-shadow: light-dark(0 8px 24px rgba(15, 23, 42, 0.06), 0 12px 32px rgba(0, 0, 0, 0.32));
+}
+
+.mb-surface-elevated,
+.glass-panel-heavy {
+  background-color: var(--mb-bg-elevated-glass);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--mb-border-default);
+  box-shadow: light-dark(0 16px 36px rgba(15, 23, 42, 0.1), 0 20px 48px rgba(0, 0, 0, 0.52));
+}
+
+/* Horizontal Media Scroller Track (Modern Web Guidance) */
+.mb-scroller {
+  display: flex;
+  gap: 1rem;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  overscroll-behavior-x: contain;
+  touch-action: manipulation;
+  scrollbar-width: thin;
+  scrollbar-color: var(--mb-scrollbar-thumb) transparent;
+}
+
+.mb-scroller::-webkit-scrollbar {
+  height: 6px;
+}
+
+.mb-scroller::-webkit-scrollbar-thumb {
+  background: var(--mb-scrollbar-thumb);
+  border-radius: 9999px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .mb-scroller {
+    scroll-behavior: smooth;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Native <dialog> navigation drawer (mobile) */
+dialog.mb-drawer-dialog {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  width: min(296px, 84dvw);
+  max-width: min(296px, 84dvw);
+  height: 100dvh;
+  max-height: 100dvh;
+  overscroll-behavior: contain;
+}
+
+dialog.mb-drawer-dialog::backdrop {
+  background: var(--mb-bg-scrim);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+
+/* Native <dialog> top-layer scroll containment */
+dialog.mb-dialog {
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--mb-border-default);
+  background-color: var(--mb-bg-surface);
+  color: var(--mb-text-primary);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
+  max-height: min(88dvh, 760px);
+  overscroll-behavior: contain;
+}
+
+dialog.mb-dialog::backdrop {
+  background: var(--mb-bg-scrim);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Custom keyframes for location markers */
+@keyframes mapPulse {
+  0% {
+    transform: scale(0.9);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(2.5);
+    opacity: 0;
+  }
+}
+
+.map-marker-pulse {
+  position: relative;
+}
+
+.map-marker-pulse::after {
+  content: '';
+  position: absolute;
+  top: -6px;
+  left: -6px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 2px solid #3b82f6;
+  animation: mapPulse 2s infinite ease-out;
+  pointer-events: none;
+}
+
+/* Visually hidden utility (keeps content in accessibility tree; reveals focusable skip links) */
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+/* Accessible focus indicator */
+:where(a:any-link, button, input, textarea, select, [tabindex]):focus-visible {
+  outline: 2px solid var(--mb-focus-ring);
+  outline-offset: 2px;
+}
+
+/* Post-interaction validation state for forms */
+.sync-field:is(:user-invalid, .user-invalid-fallback),
+.mb-field:is(:user-invalid, .user-invalid-fallback) {
+  border-color: #ef4444;
+  background-color: var(--mb-status-error-bg);
+}
+
+.sync-field:is(:user-valid, .user-valid-fallback),
+.mb-field:is(:user-valid, .user-valid-fallback) {
+  border-color: #10b981;
+}
+
+/* Astryx theme-friendly Light/Dark semantic override helpers for legacy dark utility classes */
+html[data-theme='light'] .mb-app-shell .text-white {
+  color: var(--mb-text-primary);
+}
+html[data-theme='light'] .mb-media-stage .text-white {
+  color: #ffffff;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

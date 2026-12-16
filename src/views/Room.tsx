@@ -1,0 +1,3435 @@
+import React, { useEffect, useState, useRef, useCallback } from 'react';
+import { useParams, useNavigate } from 'react-router-dom';
+import { motion, AnimatePresence } from 'framer-motion';
+import {
+  Tv, Users, Send, Image, Smile, MapPin, BarChart2, MessageSquare,
+  LogOut, Copy, Check, Play, CheckCircle2, Clock, Download, FolderOpen,
+  RefreshCw, Film, ShieldCheck, ShieldX, Clapperboard, Monitor, Globe,
+  Share2, Lock, AlertCircle, ArrowLeft, Info, ChevronRight, MapPinOff, HardDrive,
+  Sun, Moon
+} from 'lucide-react';
+import { IconButton } from '@astryxdesign/core/IconButton';
+import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
+import { Tab, TabList } from '@astryxdesign/core/TabList';
+import { useToast } from '@astryxdesign/core/Toast';
+import { useMovbeeTheme } from '../context/ThemeContext';
+import {
+  AlertBanner,
+  BrandLogo,
+  Button,
+  ConfirmDialog,
+  Dialog,
+  EmptyState,
+  InputField,
+  StatusBadge,
+  UserAvatar,
+} from '../components/ui';
+
+const YouTubeIcon: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
+  <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
+    <path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z" />
+  </svg>
+);
+
+import {
+  ROOM_FULL_ACCESS_CAPABILITIES_COPY,
+  type RoomMemberItem,
+  type RoomParticipantLocation,
+  type RoomSnapshotEvent,
+  type RoomStatusCounts,
+} from '../utils/authValidation.ts';
+import {
+  formatRoomRoleBadge,
+  getParticipantDisplayName,
+} from '../utils/roomMapHelpers';
+import { api, getRole, getUsername } from '../services/api';
+import { RoomSocketClient } from '../services/websocket';
+import { VideoPlayer } from '../components/VideoPlayer';
+import { SharedBrowser } from '../components/SharedBrowser';
+import { RoomStatusBar } from '../components/room/RoomStatusBar';
+import { LiveRoomMap } from '../components/room/LiveRoomMap';
+import { ParticipantDetailsSlider } from '../components/room/ParticipantDetailsSlider';
+import {
+  buildShareRoomUrl,
+  classifyRoomJoinError,
+  clearRoomJustJoined,
+  copyShareRoomLink,
+  isRoomJustJoined,
+  normalizeRoomCode,
+  RoomJoinCoordinator,
+} from '../utils/roomAccess.ts';
+import { GoogleDriveBrowser } from '../components/media/GoogleDriveBrowser';
+import {
+  GoogleDrivePlaybackProvider,
+  type ResolvedPlaybackDescriptor,
+} from '../services/playbackProviders/GoogleDrivePlaybackProvider';
+import {
+  formatDriveUserError,
+  type DriveOAuthStatus,
+  type DriveVideoItem,
+} from '../utils/googleDriveHelpers';
+import { connectGoogleDriveWithAccountChooser } from '../utils/googleDriveConnect';
+
+const formatDuration = (sec: number) => {
+  if (!sec || isNaN(sec)) return '0:00';
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  return `${m}:${s < 10 ? '0' : ''}${s}`;
+};
+
+const formatBytes = (bytes: number, decimals = 2) => {
+  if (!bytes) return '0 Bytes';
+  const k = 1024;
+  const dm = decimals < 0 ? 0 : decimals;
+  const sizes = ['Bytes', 'KB', 'MB', 'GB'];
+  const i = Math.floor(Math.log(bytes) / Math.log(k));
+  return parseFloat((bytes / Math.pow(k, i)).toFixed(dm)) + ' ' + sizes[i];
+};
+
+type VerificationStatus = 'unselected' | 'verifying' | 'correct' | 'wrong';
+
+interface VerificationDetails {
+  nameMatch: boolean;
+  sizeMatch: boolean;
+  durationMatch: boolean;
+  checksumMatch: boolean | null;
+  fileName: string;
+  fileSize: number;
+  fileDuration: number;
+  fileMimeType: string;
+  fileChecksum: string;
+}
+
+export const Room: React.FC = () => {
+  const { code } = useParams<{ code: string }>();
+  const navigate = useNavigate();
+  const roomCode = normalizeRoomCode(code);
+  const { resolvedMode, toggleMode } = useMovbeeTheme();
+  const showToast = useToast();
+
+  const username = getUsername() || '';
+  const role = getRole();
+
+  // Refs
+  const socketClientRef = useRef<RoomSocketClient | null>(null);
+  const roomRootRef = useRef<HTMLDivElement | null>(null);
+  const chatBottomRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const videoFileInputRef = useRef<HTMLInputElement>(null);
+  const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const localVideoObjectUrlRef = useRef<string | null>(null);
+  const lastSentLocRef = useRef<{ lat: number; lng: number; sentAt: number } | null>(null);
+  const geoWatchIdRef = useRef<number | null>(null);
+  const geoHeartbeatRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const locationSharingRef = useRef(false);
+
+  // Room states
+  const [room, setRoom] = useState<any>(null);
+  // Room owner vs room-level Full Access vs app-level Admin
+  const isAdmin = Boolean(room?.creator?.username && room.creator.username === username);
+  const isAppAdmin = role === 'ROLE_ADMIN';
+  const canManageRoomPermissions = isAdmin || isAppAdmin;
+  const hasRoomFullAccess =
+    isAdmin ||
+    room?.myRoomPermission === 'FULL_ACCESS' ||
+    Boolean(room?.canControlPlayback);
+  const [participants, setParticipants] = useState<string[]>([]);
+  const [roomMembers, setRoomMembers] = useState<RoomMemberItem[]>([]);
+  const [permissionNotice, setPermissionNotice] = useState<{
+    tone: 'success' | 'info' | 'error';
+    message: string;
+  } | null>(null);
+  const [grantDialogMember, setGrantDialogMember] = useState<RoomMemberItem | null>(null);
+  const [grantAllowParticipants, setGrantAllowParticipants] = useState(false);
+  const [updatingPermissionUser, setUpdatingPermissionUser] = useState<string | null>(null);
+  const [chatMessages, setChatMessages] = useState<any[]>([]);
+  const [chatInput, setChatInput] = useState('');
+  const [typingUsers, setTypingUsers] = useState<Record<string, boolean>>({});
+  const [viewerLocations, setViewerLocations] = useState<Record<string, RoomParticipantLocation>>({});
+  const [roomStatusCounts, setRoomStatusCounts] = useState<RoomStatusCounts>({
+    activeUsers: 0,
+    presentInRoom: 0,
+    sharingLocation: 0,
+  });
+  const [selectedParticipantUsername, setSelectedParticipantUsername] = useState<string | null>(null);
+  const [mapFocusUsername, setMapFocusUsername] = useState<string | null>(null);
+  const [mapFocusNonce, setMapFocusNonce] = useState(0);
+  const [removingMemberUsername, setRemovingMemberUsername] = useState<string | null>(null);
+
+  // Real-time synchronization state
+  const [syncState, setSyncState] = useState<{
+    action:
+      | 'PLAY'
+      | 'PAUSE'
+      | 'SEEK'
+      | 'BUFFERING'
+      | 'ERROR'
+      | 'CHANGE_VIDEO'
+      | 'SYNC_STATE'
+      | 'VIDEO_SELECTED'
+      | 'VIDEO_ENDED';
+    playing: boolean;
+    currentTime: number;
+    playbackRate?: number;
+    updatedAt: number;
+    sender?: string;
+    targetUsername?: string;
+  } | undefined>(undefined);
+
+  // Analytics state
+  const [analytics, setAnalytics] = useState<any>({
+    activeViewers: 1,
+    peakUsers: 1,
+    averageLatency: 15.0,
+    playbackStatus: 'IDLE',
+  });
+
+  // UI state
+  const [activeTab, setActiveTab] = useState<'chat' | 'members' | 'analytics'>('chat');
+  const [roomViewMode, setRoomViewMode] = useState<'watch' | 'map'>('watch');
+  const [workspaceMode, setWorkspaceMode] = useState<'video' | 'browser' | 'youtube'>('video');
+  const [browserFocusMode, setBrowserFocusMode] = useState(false);
+  const [roomJoined, setRoomJoined] = useState(false);
+  const [joinPhase, setJoinPhase] = useState<'loading' | 'password_required' | 'not_found' | 'ended' | 'error' | 'joined'>('loading');
+  const [roomPasswordInput, setRoomPasswordInput] = useState('');
+  const [roomPasswordError, setRoomPasswordError] = useState('');
+  const [isSubmittingPassword, setIsSubmittingPassword] = useState(false);
+  const [joinErrorMessage, setJoinErrorMessage] = useState('');
+  const [copied, setCopied] = useState(false);
+  const [shareFeedback, setShareFeedback] = useState<{ ok: boolean; message: string } | null>(null);
+  const joinCoordinatorRef = useRef(new RoomJoinCoordinator());
+  const activeJoinCodeRef = useRef<string>('');
+  const [showVideoModal, setShowVideoModal] = useState(false);
+  const [showPasswordModal, setShowPasswordModal] = useState(false);
+  const [managePasswordInput, setManagePasswordInput] = useState('');
+  const [managePasswordStatus, setManagePasswordStatus] = useState<{ ok: boolean; message: string } | null>(null);
+  const [isUpdatingPassword, setIsUpdatingPassword] = useState(false);
+  const [showEndSessionConfirm, setShowEndSessionConfirm] = useState(false);
+  const [endingSession, setEndingSession] = useState(false);
+  const [videoLibrary, setVideoLibrary] = useState<any[]>([]);
+  const [isEmojiOpen, setIsEmojiOpen] = useState(false);
+
+  const [videoModalView, setVideoModalView] = useState<'options' | 'library' | 'google-drive'>('options');
+  const [isProcessingHostFile, setIsProcessingHostFile] = useState(false);
+  const hostLocalFileInputRef = useRef<HTMLInputElement>(null);
+
+  // Google Drive direct/adaptive playback state (resolved individually per viewer for privacy)
+  const driveProviderRef = useRef<GoogleDrivePlaybackProvider | null>(null);
+  if (!driveProviderRef.current) {
+    driveProviderRef.current = new GoogleDrivePlaybackProvider();
+  }
+  const [drivePlayback, setDrivePlayback] = useState<ResolvedPlaybackDescriptor | null>(null);
+  const [drivePlaybackLoading, setDrivePlaybackLoading] = useState(false);
+  const [drivePlaybackError, setDrivePlaybackError] = useState<string | null>(null);
+  const [driveConnectNeeded, setDriveConnectNeeded] = useState(false);
+  const [drivePlaybackRetryNonce, setDrivePlaybackRetryNonce] = useState(0);
+  const [driveOAuthStatus, setDriveOAuthStatus] = useState<DriveOAuthStatus | null>(null);
+  const [driveSharingNotice, setDriveSharingNotice] = useState<string | null>(null);
+  const [selectingDriveFileId, setSelectingDriveFileId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!roomJoined) return;
+    api
+      .getGoogleDriveStatus()
+      .then(setDriveOAuthStatus)
+      .catch(() => {});
+  }, [roomJoined]);
+
+  useEffect(() => {
+    if (showVideoModal) {
+      setVideoModalView('options');
+    }
+  }, [showVideoModal]);
+
+  // Local video state (new workflow)
+  const [localVideoUrl, setLocalVideoUrl] = useState<string | null>(null);
+  const [verificationStatus, setVerificationStatus] = useState<VerificationStatus>('unselected');
+  const [verificationDetails, setVerificationDetails] = useState<VerificationDetails | null>(null);
+  const [isVerifying, setIsVerifying] = useState(false);
+  const [selectedFileName, setSelectedFileName] = useState<string>('');
+
+  // Viewer readiness state
+  const [viewerReadyStatus, setViewerReadyStatus] = useState<{
+    readyViewers: number;
+    totalViewers: number;
+    allReady: boolean;
+    viewers: { username: string; bufferedSeconds: number; isReady: boolean }[];
+  } | null>(null);
+  const [isWaitingForViewers, setIsWaitingForViewers] = useState(false);
+  const viewerWaitTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Reset local video state when video changes
+  useEffect(() => {
+    setVerificationStatus('unselected');
+    setVerificationDetails(null);
+    setSelectedFileName('');
+    setViewerReadyStatus(null);
+    setIsWaitingForViewers(room?.currentVideo?.source === 'local');
+
+    // Revoke previous object URL
+    if (localVideoObjectUrlRef.current) {
+      URL.revokeObjectURL(localVideoObjectUrlRef.current);
+      localVideoObjectUrlRef.current = null;
+    }
+    setLocalVideoUrl(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [room?.currentVideo?.id, room?.currentVideo?.driveFileId]);
+
+  // Resolve an authorized per-user Google Drive playback session whenever a Drive video is active
+  const currentVideoId = room?.currentVideo?.id;
+  const currentVideoDriveFileId = room?.currentVideo?.driveFileId;
+  const currentVideoSource = room?.currentVideo?.source;
+  useEffect(() => {
+    if (!roomJoined || currentVideoSource !== 'drive' || !currentVideoDriveFileId) {
+      setDrivePlayback(null);
+      setDrivePlaybackLoading(false);
+      setDrivePlaybackError(null);
+      setDriveConnectNeeded(false);
+      if (currentVideoSource !== 'drive') {
+        driveProviderRef.current?.release().catch(() => {});
+      }
+      return;
+    }
+
+    let cancelled = false;
+    setDrivePlaybackLoading(true);
+    setDrivePlaybackError(null);
+    setDriveConnectNeeded(false);
+
+    driveProviderRef.current
+      ?.createSession({
+        fileId: currentVideoDriveFileId,
+        roomCode,
+      })
+      .then((descriptor) => {
+        if (cancelled) return;
+        setDrivePlayback(descriptor);
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        const msg = err instanceof Error ? err.message : String(err || '');
+        const lower = msg.toLowerCase();
+        if (
+          lower.includes('connect') ||
+          lower.includes('revoked') ||
+          lower.includes('expired') ||
+          lower.includes('permission') ||
+          lower.includes('unauthorized') ||
+          lower.includes('401') ||
+          lower.includes('403')
+        ) {
+          setDriveConnectNeeded(true);
+        }
+        setDrivePlayback(null);
+        setDrivePlaybackError(
+          formatDriveUserError(err, 'Unable to initialize Google Drive playback for this video.')
+        );
+      })
+      .finally(() => {
+        if (!cancelled) setDrivePlaybackLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    roomJoined,
+    roomCode,
+    currentVideoId,
+    currentVideoDriveFileId,
+    currentVideoSource,
+    drivePlaybackRetryNonce,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      driveProviderRef.current?.release().catch(() => {});
+    };
+  }, []);
+
+  // Voluntary room-scoped location sharing state
+  const [locationSharingEnabled, setLocationSharingEnabled] = useState(false);
+  const [locationPermissionState, setLocationPermissionState] = useState<
+    'idle' | 'requesting' | 'active' | 'denied' | 'unsupported'
+  >('idle');
+  const [locationError, setLocationError] = useState<string | null>(null);
+
+  const selectedParticipantMember = selectedParticipantUsername
+    ? roomMembers.find((m) => m.username === selectedParticipantUsername) || null
+    : null;
+
+  const stopGeolocationTracking = useCallback(() => {
+    if (geoWatchIdRef.current !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
+      navigator.geolocation.clearWatch(geoWatchIdRef.current);
+      geoWatchIdRef.current = null;
+    }
+    if (geoHeartbeatRef.current !== null) {
+      clearInterval(geoHeartbeatRef.current);
+      geoHeartbeatRef.current = null;
+    }
+    lastSentLocRef.current = null;
+  }, []);
+
+  useEffect(() => {
+    locationSharingRef.current = locationSharingEnabled;
+    if (!locationSharingEnabled) {
+      stopGeolocationTracking();
+    }
+  }, [locationSharingEnabled, stopGeolocationTracking]);
+
+  useEffect(() => {
+    return () => {
+      stopGeolocationTracking();
+    };
+  }, [stopGeolocationTracking]);
+
+  const applyRoomSnapshot = useCallback(
+    (snapshot: {
+      members?: RoomMemberItem[];
+      locations?: RoomParticipantLocation[];
+      statusCounts?: RoomStatusCounts;
+    }) => {
+      if (Array.isArray(snapshot.members)) {
+        setRoomMembers(snapshot.members);
+        const selfItem = snapshot.members.find((m) => m.username === username);
+        if (selfItem && !selfItem.locationSharingEnabled && locationSharingRef.current) {
+          locationSharingRef.current = false;
+          setLocationSharingEnabled(false);
+          setLocationPermissionState('idle');
+        }
+      }
+      if (snapshot.statusCounts) {
+        setRoomStatusCounts(snapshot.statusCounts);
+      } else if (Array.isArray(snapshot.members)) {
+        setRoomStatusCounts({
+          activeUsers: snapshot.members.filter((m) => m.online).length,
+          presentInRoom: snapshot.members.length,
+          sharingLocation: snapshot.members.filter((m) => m.locationSharingEnabled).length,
+        });
+      }
+      if (Array.isArray(snapshot.locations)) {
+        const nextMap: Record<string, RoomParticipantLocation> = {};
+        for (const loc of snapshot.locations) {
+          if (loc && loc.enabled !== false && loc.username) {
+            nextMap[loc.username] = loc;
+          }
+        }
+        setViewerLocations(nextMap);
+      }
+    },
+    [username]
+  );
+
+  const transmitOptedInLocation = useCallback(
+    (lat: number, lng: number, force = false) => {
+      if (!locationSharingRef.current) return;
+      const now = Date.now();
+      const last = lastSentLocRef.current;
+      const moved =
+        !last || Math.abs(lat - last.lat) > 0.0005 || Math.abs(lng - last.lng) > 0.0005;
+      const heartbeatDue = !last || now - last.sentAt >= 45000;
+      if (!force && !moved && !heartbeatDue) return;
+      lastSentLocRef.current = { lat, lng, sentAt: now };
+
+      const sentViaStomp = socketClientRef.current?.sendLocationUpdate(lat, lng);
+      if (!sentViaStomp) {
+        api.sendRoomLocation(roomCode, lat, lng).catch(() => {});
+      }
+    },
+    [roomCode]
+  );
+
+  const startOptedInLocationWatch = useCallback(() => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) return;
+    stopGeolocationTracking();
+
+    geoWatchIdRef.current = navigator.geolocation.watchPosition(
+      (pos) => {
+        if (!locationSharingRef.current) return;
+        transmitOptedInLocation(pos.coords.latitude, pos.coords.longitude);
+      },
+      (err) => {
+        if (err.code === err.PERMISSION_DENIED) {
+          locationSharingRef.current = false;
+          setLocationSharingEnabled(false);
+          setLocationPermissionState('denied');
+          setLocationError('Location permission was denied. Your location has been removed.');
+          api
+            .setLocationSharing(roomCode, false)
+            .then((res) => applyRoomSnapshot(res))
+            .catch(() => {});
+        }
+      },
+      { enableHighAccuracy: false, maximumAge: 30000, timeout: 12000 }
+    );
+
+    geoHeartbeatRef.current = setInterval(() => {
+      if (!locationSharingRef.current || !navigator.geolocation) return;
+      navigator.geolocation.getCurrentPosition(
+        (pos) => transmitOptedInLocation(pos.coords.latitude, pos.coords.longitude),
+        () => {},
+        { enableHighAccuracy: false, maximumAge: 30000, timeout: 10000 }
+      );
+    }, 30000);
+  }, [applyRoomSnapshot, roomCode, stopGeolocationTracking, transmitOptedInLocation]);
+
+  const handleToggleLocationSharing = async (enable: boolean) => {
+    if (!roomJoined || !roomCode) return;
+
+    if (!enable) {
+      locationSharingRef.current = false;
+      stopGeolocationTracking();
+      setLocationSharingEnabled(false);
+      setLocationPermissionState('idle');
+      setLocationError(null);
+      setViewerLocations((prev) => {
+        if (!prev[username]) return prev;
+        const copy = { ...prev };
+        delete copy[username];
+        return copy;
+      });
+      try {
+        const res = await api.setLocationSharing(roomCode, false);
+        applyRoomSnapshot(res);
+      } catch {
+        // Ignore transient failure; watch is already stopped locally
+      }
+      return;
+    }
+
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setLocationSharingEnabled(false);
+      setLocationPermissionState('unsupported');
+      setLocationError('Geolocation is not supported in this browser.');
+      return;
+    }
+
+    setLocationPermissionState('requesting');
+    setLocationError(null);
+
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        try {
+          locationSharingRef.current = true;
+          const res = await api.setLocationSharing(roomCode, true, {
+            latitude: pos.coords.latitude,
+            longitude: pos.coords.longitude,
+          });
+          setLocationSharingEnabled(true);
+          setLocationPermissionState('active');
+          setLocationError(null);
+          applyRoomSnapshot(res);
+          lastSentLocRef.current = {
+            lat: pos.coords.latitude,
+            lng: pos.coords.longitude,
+            sentAt: Date.now(),
+          };
+          startOptedInLocationWatch();
+        } catch (err: any) {
+          locationSharingRef.current = false;
+          setLocationSharingEnabled(false);
+          setLocationPermissionState('idle');
+          setLocationError(err?.message || 'Unable to enable location sharing for this room.');
+        }
+      },
+      (geoErr) => {
+        locationSharingRef.current = false;
+        stopGeolocationTracking();
+        setLocationSharingEnabled(false);
+        setLocationPermissionState(geoErr.code === geoErr.PERMISSION_DENIED ? 'denied' : 'idle');
+        setLocationError(
+          geoErr.code === geoErr.PERMISSION_DENIED
+            ? 'Location permission was denied. Location sharing remains off.'
+            : 'Unable to determine an approximate location right now.'
+        );
+        api
+          .setLocationSharing(roomCode, false)
+          .then((res) => applyRoomSnapshot(res))
+          .catch(() => {});
+      },
+      { enableHighAccuracy: false, maximumAge: 30000, timeout: 12000 }
+    );
+  };
+
+  // Fetch initial room info and chat logs strictly after HTTP join succeeds
+  const loadRoomInfo = async (submittedPassword?: string, isMountedCheck?: () => boolean) => {
+    if (!roomCode) {
+      setRoomJoined(false);
+      setJoinPhase('not_found');
+      setJoinErrorMessage('Room not found.');
+      return;
+    }
+
+    if (submittedPassword !== undefined) {
+      setIsSubmittingPassword(true);
+      setRoomPasswordError('');
+    } else {
+      setJoinPhase('loading');
+      setJoinErrorMessage('');
+    }
+
+    try {
+      // Ensure MongoDB membership is recorded on backend BEFORE protected queries & WebSockets.
+      // Creator bypasses room password via creatorId on POST /join; recent Dashboard form joins verify via GET /rooms/{code}.
+      const useRecentJoinCheck = submittedPassword === undefined && isRoomJustJoined(roomCode);
+      const joinedRoom = await joinCoordinatorRef.current.join(
+        roomCode,
+        submittedPassword,
+        (targetCode, pw) =>
+          useRecentJoinCheck ? api.getRoomDetails(targetCode) : api.joinRoom(targetCode, pw)
+      );
+      if (isMountedCheck && !isMountedCheck()) return;
+      if (!joinCoordinatorRef.current.canConnectSockets(roomCode)) return;
+      clearRoomJustJoined(roomCode);
+
+      setRoom(joinedRoom);
+      setRoomPasswordInput('');
+      setRoomPasswordError('');
+      setJoinErrorMessage('');
+      setRoomJoined(true);
+      setJoinPhase('joined');
+
+      const [chatResult, participantsResult, membersResult, statsResult] = await Promise.allSettled([
+        api.getChatHistory(roomCode),
+        api.getParticipants(roomCode),
+        api.getRoomMembers(roomCode),
+        api.getAnalytics(roomCode),
+      ]);
+      if (isMountedCheck && !isMountedCheck()) return;
+
+      if (chatResult.status === 'fulfilled') {
+        setChatMessages(chatResult.value);
+      }
+      if (participantsResult.status === 'fulfilled') {
+        setParticipants(participantsResult.value);
+      }
+      if (membersResult.status === 'fulfilled') {
+        applyRoomSnapshot(membersResult.value);
+      }
+      const pbState = (joinedRoom as any)?.playbackState;
+      if (pbState && typeof pbState.currentTime === 'number') {
+        const parsedUpdatedAt =
+          typeof pbState.serverTimestamp === 'number'
+            ? pbState.serverTimestamp
+            : pbState.lastUpdatedAt
+              ? Date.parse(pbState.lastUpdatedAt)
+              : Date.now();
+        setSyncState({
+          action: pbState.action || (pbState.playing ? 'PLAY' : 'PAUSE'),
+          playing: Boolean(pbState.playing),
+          currentTime: Number(pbState.currentTime || 0),
+          playbackRate: Number(pbState.playbackRate || 1),
+          updatedAt: Number.isFinite(parsedUpdatedAt) ? parsedUpdatedAt : Date.now(),
+        });
+      }
+      if (statsResult.status === 'fulfilled') {
+        const stats = statsResult.value;
+        setAnalytics(stats);
+        if (!pbState || typeof pbState.currentTime !== 'number') {
+          setSyncState({
+            action: stats.playbackStatus === 'PLAYING' ? 'PLAY' : 'PAUSE',
+            playing: stats.playbackStatus === 'PLAYING',
+            currentTime: 0.0,
+            playbackRate: 1,
+            updatedAt: Date.now(),
+          });
+        }
+      }
+    } catch (err: any) {
+      if (isMountedCheck && !isMountedCheck()) return;
+      setRoomJoined(false);
+      const classified = classifyRoomJoinError(err);
+      if (classified.kind === 'password_required') {
+        setJoinPhase('password_required');
+        setRoomPasswordError('');
+      } else if (classified.kind === 'incorrect_password') {
+        setJoinPhase('password_required');
+        setRoomPasswordError(classified.message);
+      } else if (classified.kind === 'not_found') {
+        setJoinPhase('not_found');
+        setJoinErrorMessage(classified.message);
+      } else if (classified.kind === 'ended') {
+        setJoinPhase('ended');
+        setJoinErrorMessage(classified.message);
+      } else if (classified.kind === 'unauthorized') {
+        navigate(`/login?redirect=${encodeURIComponent(`/room/${roomCode}`)}`, { replace: true });
+      } else {
+        setJoinPhase('error');
+        setJoinErrorMessage(classified.message);
+      }
+    } finally {
+      if (submittedPassword !== undefined) {
+        setIsSubmittingPassword(false);
+      }
+    }
+  };
+
+  const handlePasswordJoinSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!roomPasswordInput) {
+      setRoomPasswordError('Please enter the room password.');
+      return;
+    }
+    await loadRoomInfo(roomPasswordInput);
+  };
+
+  const loadVideoLibrary = async () => {
+    try {
+      const vids = await api.getVideos();
+      setVideoLibrary(vids);
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  useEffect(() => {
+    let mounted = true;
+    if (activeJoinCodeRef.current !== roomCode) {
+      joinCoordinatorRef.current.reset();
+      activeJoinCodeRef.current = roomCode;
+    }
+    setRoom(null);
+    setRoomJoined(false);
+    setRoomViewMode('watch');
+    setRoomPasswordInput('');
+    setRoomPasswordError('');
+    setViewerLocations({});
+    setRoomMembers([]);
+    setRoomStatusCounts({ activeUsers: 0, presentInRoom: 0, sharingLocation: 0 });
+    setSelectedParticipantUsername(null);
+    setLocationSharingEnabled(false);
+    setLocationPermissionState('idle');
+    setLocationError(null);
+    stopGeolocationTracking();
+    loadRoomInfo(undefined, () => mounted);
+    return () => {
+      mounted = false;
+    };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [roomCode]);
+
+  useEffect(() => {
+    if (roomJoined && (role === 'ROLE_ADMIN' || hasRoomFullAccess)) {
+      loadVideoLibrary();
+    }
+  }, [roomJoined, role, hasRoomFullAccess]);
+
+  // Connect WebSockets strictly after room membership is confirmed
+  useEffect(() => {
+    if (!roomJoined || !joinCoordinatorRef.current.canConnectSockets(roomCode)) return;
+    const socketClient = new RoomSocketClient(roomCode);
+    socketClientRef.current = socketClient;
+
+    socketClient.connect({
+      onConnect: () => {
+        console.log('WS Connection complete');
+        socketClient.sendSyncRequest();
+      },
+      onDisconnect: () => { console.log('WS Disconnected'); },
+      onSync: (msg) => {
+        if (msg.type === 'VIEWER_READY_STATUS') {
+          setViewerReadyStatus(msg);
+          if (msg.allReady) {
+            if (viewerWaitTimeoutRef.current) clearTimeout(viewerWaitTimeoutRef.current);
+            setIsWaitingForViewers(false);
+          }
+          return;
+        }
+        if (msg.action === 'CHANGE_VIDEO' || msg.action === 'VIDEO_SELECTED') {
+          api.getRoomDetails(roomCode).then(setRoom).catch(() => {});
+          setSyncState({
+            action: msg.action,
+            playing: false,
+            currentTime: Number(msg.currentTime || 0),
+            playbackRate: Number(msg.playbackRate || 1),
+            updatedAt: Number(msg.serverTimestamp || Date.now()),
+          });
+          return;
+        }
+        if (
+          msg.action === 'BUFFERING' ||
+          msg.action === 'QUALITY_CHANGED' ||
+          (msg.action === 'PLAYBACK_ERROR' && msg.isController === false)
+        ) {
+          return;
+        }
+        // Only the participant who requested SYNC_STATE should apply it; never rewind/interrupt other watchers.
+        if (msg.action === 'SYNC_STATE' && msg.targetUsername && username && msg.targetUsername !== username) {
+          return;
+        }
+        setSyncState((prev) => {
+          let playing: boolean;
+          if (msg.action === 'PLAY') playing = true;
+          else if (
+            msg.action === 'PAUSE' ||
+            msg.action === 'VIDEO_ENDED' ||
+            msg.action === 'ERROR' ||
+            msg.action === 'PLAYBACK_ERROR'
+          ) {
+            playing = false;
+          } else if (msg.playing !== undefined) {
+            playing = Boolean(msg.playing);
+          } else {
+            playing = prev?.playing ?? false;
+          }
+
+          return {
+            action: msg.action === 'PLAYBACK_ERROR' ? 'ERROR' : msg.action,
+            playing,
+            currentTime: typeof msg.currentTime === 'number' ? msg.currentTime : (prev?.currentTime ?? 0),
+            playbackRate:
+              typeof msg.playbackRate === 'number' ? msg.playbackRate : (prev?.playbackRate ?? 1),
+            updatedAt: Number(msg.serverTimestamp || Date.now()),
+            sender: typeof msg.sender === 'string' ? msg.sender : undefined,
+            targetUsername: typeof msg.targetUsername === 'string' ? msg.targetUsername : undefined,
+          };
+        });
+      },
+      onChat: (msg) => { setChatMessages((prev) => [...prev, msg]); },
+      onParticipants: (members) => {
+        setParticipants(members);
+      },
+      onMembers: (members, meta) => {
+        applyRoomSnapshot({
+          members,
+          locations: meta?.locations,
+          statusCounts: meta?.statusCounts,
+        });
+      },
+      onRoomEvent: (evt: RoomSnapshotEvent) => {
+        if (evt.statusCounts) {
+          setRoomStatusCounts(evt.statusCounts);
+        }
+        if (evt.type === 'ROOM_LOCATION_SHARING_DISABLED' || evt.type === 'ROOM_MEMBER_LEFT') {
+          if (evt.targetUsername) {
+            setViewerLocations((prev) => {
+              if (!prev[evt.targetUsername!]) return prev;
+              const copy = { ...prev };
+              delete copy[evt.targetUsername!];
+              return copy;
+            });
+          }
+        }
+        if (evt.type === 'ROOM_MEMBER_REMOVED' && evt.targetUsername) {
+          setViewerLocations((prev) => {
+            if (!prev[evt.targetUsername!]) return prev;
+            const copy = { ...prev };
+            delete copy[evt.targetUsername!];
+            return copy;
+          });
+          if (evt.targetUsername === username) {
+            locationSharingRef.current = false;
+            stopGeolocationTracking();
+            setLocationSharingEnabled(false);
+            socketClientRef.current?.disconnect();
+            navigate('/dashboard');
+            return;
+          }
+          if (selectedParticipantUsername === evt.targetUsername) {
+            setSelectedParticipantUsername(null);
+          }
+        }
+        if (evt.type === 'ROOM_ENDED') {
+          locationSharingRef.current = false;
+          stopGeolocationTracking();
+          setLocationSharingEnabled(false);
+          setViewerLocations({});
+          setPermissionNotice({
+            tone: 'info',
+            message: evt.message || 'This room session was ended by the host.',
+          });
+        }
+      },
+      onPermissions: (evt) => {
+        if (evt?.targetUsername === username) {
+          const isFull = evt?.permissionLevel === 'FULL_ACCESS';
+          setRoom((prev: any) =>
+            prev
+              ? {
+                  ...prev,
+                  myRoomPermission: isFull ? 'FULL_ACCESS' : 'STANDARD',
+                  canControlPlayback: isFull,
+                  canManageParticipants: Boolean(evt?.canManageParticipants),
+                }
+              : prev
+          );
+          setPermissionNotice({
+            tone: isFull ? 'success' : 'info',
+            message:
+              evt?.message ||
+              (isFull ? 'Full access has been granted.' : 'Full access has been removed.'),
+          });
+        }
+        api
+          .getRoomMembers(roomCode)
+          .then((res) => applyRoomSnapshot(res))
+          .catch(() => {});
+      },
+      onLocation: (loc) => {
+        if (!loc?.username) return;
+        if (loc.roomCode && loc.roomCode !== roomCode) return;
+        setViewerLocations((prev) => {
+          if (loc.removed || loc.enabled === false) {
+            if (!prev[loc.username]) return prev;
+            const copy = { ...prev };
+            delete copy[loc.username];
+            return copy;
+          }
+          const cur = prev[loc.username];
+          if (
+            cur &&
+            cur.latitude === loc.latitude &&
+            cur.longitude === loc.longitude &&
+            cur.lastUpdated === loc.lastUpdated &&
+            cur.online === loc.online
+          ) {
+            return prev;
+          }
+          return { ...prev, [loc.username]: loc };
+        });
+      },
+      onTyping: (typer, status) => {
+        if (typer === username) return;
+        setTypingUsers((prev) => ({ ...prev, [typer]: status === 'typing' }));
+      },
+      onKicked: () => {
+        locationSharingRef.current = false;
+        stopGeolocationTracking();
+        setLocationSharingEnabled(false);
+        socketClientRef.current?.disconnect();
+        navigate('/dashboard');
+      },
+    });
+
+    return () => {
+      socketClient.disconnect();
+      if (socketClientRef.current === socketClient) {
+        socketClientRef.current = null;
+      }
+    };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [roomCode, roomJoined]);
+
+  // Poll Analytics strictly after room join succeeds
+  useEffect(() => {
+    if (!roomJoined) return;
+    const fetchStats = async () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      try {
+        const stats = await api.getAnalytics(roomCode);
+        setAnalytics((prev: any) => {
+          if (
+            prev &&
+            prev.activeViewers === stats.activeViewers &&
+            prev.peakUsers === stats.peakUsers &&
+            prev.playbackStatus === stats.playbackStatus &&
+            Math.round(Number(prev.averageLatency || 0) * 10) ===
+              Math.round(Number(stats.averageLatency || 0) * 10)
+          ) {
+            return prev;
+          }
+          return stats;
+        });
+      } catch { /* silent */ }
+    };
+    const interval = setInterval(fetchStats, 5000);
+    return () => clearInterval(interval);
+  }, [roomCode, roomJoined]);
+
+  // Auto-scroll chat
+  useEffect(() => {
+    chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [chatMessages]);
+
+  const copyRoomCode = () => {
+    navigator.clipboard?.writeText(roomCode).catch(() => {});
+    setCopied(true);
+    showToast({ body: `Room code ${roomCode} copied`, uniqueID: 'room-code-copy' });
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  const handleShareRoomLink = async () => {
+    const shareUrl = buildShareRoomUrl(window.location.origin, roomCode);
+    const res = await copyShareRoomLink(shareUrl);
+    setShareFeedback(res);
+    showToast({
+      body: res.message,
+      type: res.ok ? 'info' : 'error',
+      uniqueID: 'room-link-share',
+    });
+    setTimeout(() => {
+      setShareFeedback((prev) => (prev === res ? null : prev));
+    }, 2500);
+  };
+
+  const handleSaveRoomPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isAdmin) return;
+    if (!managePasswordInput) {
+      setManagePasswordStatus({ ok: false, message: 'Enter a new room password or click Remove Password.' });
+      return;
+    }
+    setIsUpdatingPassword(true);
+    setManagePasswordStatus(null);
+    try {
+      const updated = await api.updateRoomPassword(roomCode, managePasswordInput);
+      setRoom(updated);
+      setManagePasswordInput('');
+      setManagePasswordStatus({ ok: true, message: 'Room password updated.' });
+    } catch (err: any) {
+      setManagePasswordStatus({ ok: false, message: err.message || 'Failed to update room password.' });
+    } finally {
+      setIsUpdatingPassword(false);
+    }
+  };
+
+  const handleRemoveRoomPassword = async () => {
+    if (!isAdmin) return;
+    setIsUpdatingPassword(true);
+    setManagePasswordStatus(null);
+    try {
+      const updated = await api.updateRoomPassword(roomCode, null);
+      setRoom(updated);
+      setManagePasswordInput('');
+      setManagePasswordStatus({ ok: true, message: 'Room password removed.' });
+    } catch (err: any) {
+      setManagePasswordStatus({ ok: false, message: err.message || 'Failed to remove room password.' });
+    } finally {
+      setIsUpdatingPassword(false);
+    }
+  };
+
+  const handlePlaybackChange = (
+    action:
+      | 'PLAY'
+      | 'PAUSE'
+      | 'SEEK'
+      | 'BUFFERING'
+      | 'TIME_HEARTBEAT'
+      | 'ERROR'
+      | 'VIDEO_ENDED'
+      | 'QUALITY_CHANGED',
+    time: number,
+    extra?: { playbackRate?: number; playing?: boolean; quality?: string; reason?: string }
+  ) => {
+    if (!hasRoomFullAccess && action !== 'BUFFERING' && action !== 'QUALITY_CHANGED') {
+      return;
+    }
+    const vid = room?.currentVideo;
+    socketClientRef.current?.sendPlaybackSync(action, time, vid?.id, {
+      ...extra,
+      provider: vid?.source === 'drive' ? 'google_drive' : vid?.source,
+      fileId: vid?.driveFileId,
+    });
+  };
+
+  const handleSelectVideo = async (videoId: number | string) => {
+    try {
+      const selectedItem = videoLibrary.find((v) => String(v.id) === String(videoId));
+      setDriveSharingNotice(null);
+      if (selectedItem?.source === 'drive' && selectedItem?.driveFileId) {
+        const res = await api.selectRoomDriveVideo(roomCode, selectedItem.driveFileId, false);
+        setRoom(res.room);
+        setDriveSharingNotice(res.sharingNotice || null);
+        setShowVideoModal(false);
+        socketClientRef.current?.sendPlaybackSync('VIDEO_SELECTED', 0, res.room?.currentVideo?.id, {
+          provider: 'google_drive',
+          fileId: selectedItem.driveFileId,
+        });
+        return;
+      }
+
+      await api.changeVideo(roomCode, videoId);
+      socketClientRef.current?.sendPlaybackSync('CHANGE_VIDEO', 0, videoId);
+      setShowVideoModal(false);
+      await loadRoomInfo();
+
+      // Automatically trigger local file selection ONLY for local verified files
+      if (hasRoomFullAccess && selectedItem?.source === 'local') {
+        setTimeout(() => {
+          if (videoFileInputRef.current) {
+            console.log("[Select Video] Automatically triggering local file selection...");
+            videoFileInputRef.current.click();
+          }
+        }, 300);
+      }
+    } catch (err: any) {
+      alert(formatDriveUserError(err, 'Could not change video.'));
+    }
+  };
+
+  const handleSelectGoogleDriveVideo = async (
+    video: DriveVideoItem,
+    options: { preferPublic: boolean }
+  ) => {
+    setSelectingDriveFileId(video.fileId);
+    try {
+      const res = await api.selectRoomDriveVideo(roomCode, video.fileId, options.preferPublic);
+      setRoom(res.room);
+      setDriveSharingNotice(res.sharingNotice || null);
+      setShowVideoModal(false);
+      setVideoModalView('options');
+      socketClientRef.current?.sendPlaybackSync('VIDEO_SELECTED', 0, res.room?.currentVideo?.id, {
+        provider: 'google_drive',
+        fileId: video.fileId,
+      });
+    } catch (err: unknown) {
+      alert(formatDriveUserError(err, 'Could not load that Google Drive video in this room.'));
+    } finally {
+      setSelectingDriveFileId(null);
+    }
+  };
+
+  const handleConnectGoogleDriveFromRoom = async () => {
+    try {
+      await connectGoogleDriveWithAccountChooser({
+        driveStatus: driveOAuthStatus,
+        redirectPath: `/room/${roomCode}`,
+        onSuccess: async () => {
+          const updated = await api.getGoogleDriveStatus().catch(() => null);
+          if (updated) setDriveOAuthStatus(updated);
+          setDrivePlaybackRetryNonce((n) => n + 1);
+        },
+      });
+    } catch (err: unknown) {
+      alert(formatDriveUserError(err, 'Could not start Google Drive connection.'));
+    }
+  };
+
+  const handleConfirmRemoveMember = async (member: RoomMemberItem) => {
+    if (!canManageRoomPermissions || !member?.username) return;
+    setRemovingMemberUsername(member.username);
+    setPermissionNotice(null);
+    try {
+      const res = await api.removeRoomMember(roomCode, member.username);
+      applyRoomSnapshot({
+        members: res.members,
+        locations: res.locations,
+        statusCounts: res.statusCounts,
+      });
+      setPermissionNotice({
+        tone: 'info',
+        message: res.message || `${member.username} was removed from the room.`,
+      });
+      if (selectedParticipantUsername === member.username) {
+        setSelectedParticipantUsername(null);
+      }
+    } catch (err: any) {
+      setPermissionNotice({
+        tone: 'error',
+        message: err?.message || 'Unable to remove participant from room.',
+      });
+    } finally {
+      setRemovingMemberUsername(null);
+    }
+  };
+
+  const handleLocateParticipantOnMap = (targetUsername: string) => {
+    setSelectedParticipantUsername(targetUsername);
+    setRoomViewMode('map');
+    setMapFocusUsername(targetUsername);
+    setMapFocusNonce((n) => n + 1);
+  };
+
+  const handleConfirmGrantFullAccess = async () => {
+    if (!grantDialogMember || !canManageRoomPermissions) return;
+    const targetName = grantDialogMember.username;
+    setUpdatingPermissionUser(targetName);
+    setPermissionNotice(null);
+    try {
+      const res = await api.updateRoomMemberPermission(
+        roomCode,
+        targetName,
+        'FULL_ACCESS',
+        grantAllowParticipants
+      );
+      applyRoomSnapshot({ members: res.members, statusCounts: res.statusCounts });
+      setPermissionNotice({
+        tone: 'success',
+        message: res.message || 'Full access has been granted.',
+      });
+      setGrantDialogMember(null);
+      setGrantAllowParticipants(false);
+    } catch (err: any) {
+      setPermissionNotice({
+        tone: 'error',
+        message: err?.message || 'Could not grant Full Access.',
+      });
+    } finally {
+      setUpdatingPermissionUser(null);
+    }
+  };
+
+  const handleRevokeFullAccess = async (targetName: string) => {
+    if (!canManageRoomPermissions) return;
+    setUpdatingPermissionUser(targetName);
+    setPermissionNotice(null);
+    try {
+      const res = await api.updateRoomMemberPermission(roomCode, targetName, 'STANDARD', false);
+      applyRoomSnapshot({ members: res.members, statusCounts: res.statusCounts });
+      setPermissionNotice({
+        tone: 'info',
+        message: res.message || 'Full access has been removed.',
+      });
+    } catch (err: any) {
+      setPermissionNotice({
+        tone: 'error',
+        message: err?.message || 'Could not remove Full Access.',
+      });
+    } finally {
+      setUpdatingPermissionUser(null);
+    }
+  };
+
+  const handleSendChat = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!chatInput.trim()) return;
+    socketClientRef.current?.sendChatMessage(chatInput.trim(), 'TEXT');
+    socketClientRef.current?.sendTypingStatus('stopped');
+    setChatInput('');
+  };
+
+  const handleChatInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    setChatInput(e.target.value);
+    socketClientRef.current?.sendTypingStatus('typing');
+    if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+    typingTimeoutRef.current = setTimeout(() => { socketClientRef.current?.sendTypingStatus('stopped'); }, 2000);
+  };
+
+  const handleEmojiClick = (emoji: string) => {
+    setChatInput((prev) => prev + emoji);
+    setIsEmojiOpen(false);
+  };
+
+  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => { socketClientRef.current?.sendChatMessage(reader.result as string, 'IMAGE'); };
+    reader.readAsDataURL(file);
+  };
+
+  const handleExitRoom = async () => {
+    if (isAdmin) {
+      setShowEndSessionConfirm(true);
+      return;
+    }
+    locationSharingRef.current = false;
+    stopGeolocationTracking();
+    setLocationSharingEnabled(false);
+    try {
+      await api.leaveRoom(roomCode);
+    } catch {
+      // Proceed cleanly to dashboard even if backend already closed the session
+    }
+    socketClientRef.current?.disconnect();
+    navigate('/dashboard');
+  };
+
+  const handleConfirmEndSession = async () => {
+    setEndingSession(true);
+    locationSharingRef.current = false;
+    stopGeolocationTracking();
+    setLocationSharingEnabled(false);
+    try {
+      await api.endSession(roomCode);
+    } catch {
+      // Proceed back to dashboard even if session was already terminated
+    } finally {
+      setEndingSession(false);
+      setShowEndSessionConfirm(false);
+      navigate('/dashboard');
+    }
+  };
+
+  // ── New workflow: Native Browser Download ──────────────────────────────────
+  const handleDownloadVideo = () => {
+    const vid = room?.currentVideo;
+    if (!vid) return;
+    const apiBase = import.meta.env.VITE_API_URL;
+    const downloadUrl = vid.downloadUrl
+      || (vid.source === 'drive' && vid.driveFileId
+          ? `${apiBase}/api/drive/stream/${vid.driveFileId}`
+          : `${apiBase}/api/videos/${vid.id}/stream`);
+    window.open(downloadUrl, '_blank');
+  };
+
+  // ── New workflow: File Verification ────────────────────────────────────────
+  const getVideoDuration = (file: File): Promise<number> => {
+    return new Promise((resolve) => {
+      const url = URL.createObjectURL(file);
+      const video = document.createElement('video');
+      video.preload = 'metadata';
+      const timeout = setTimeout(() => {
+        URL.revokeObjectURL(url);
+        video.src = '';
+        resolve(0);
+      }, 3000);
+      video.onloadedmetadata = () => {
+        clearTimeout(timeout);
+        const dur = video.duration;
+        URL.revokeObjectURL(url);
+        video.src = '';
+        resolve(dur);
+      };
+      video.onerror = () => {
+        clearTimeout(timeout);
+        URL.revokeObjectURL(url);
+        video.src = '';
+        resolve(0);
+      };
+      video.src = url;
+    });
+  };
+
+  const computeSHA256 = async (file: File): Promise<string> => {
+    const buffer = await file.arrayBuffer();
+    const hashBuffer = await crypto.subtle.digest('SHA-256', buffer);
+    const hashArray = Array.from(new Uint8Array(hashBuffer));
+    return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
+  };
+
+  const getVideoMetadata = (file: File): Promise<{ duration: number; resolution: string }> => {
+    return new Promise((resolve) => {
+      const url = URL.createObjectURL(file);
+      const video = document.createElement('video');
+      video.preload = 'metadata';
+      const timeout = setTimeout(() => {
+        URL.revokeObjectURL(url);
+        video.src = '';
+        resolve({ duration: 0, resolution: 'Unknown' });
+      }, 3000);
+      video.onloadedmetadata = () => {
+        clearTimeout(timeout);
+        const dur = video.duration;
+        const res = video.videoWidth && video.videoHeight ? `${video.videoWidth}x${video.videoHeight}` : 'Unknown';
+        URL.revokeObjectURL(url);
+        video.src = '';
+        resolve({ duration: dur, resolution: res });
+      };
+      video.onerror = () => {
+        clearTimeout(timeout);
+        URL.revokeObjectURL(url);
+        video.src = '';
+        resolve({ duration: 0, resolution: 'Unknown' });
+      };
+      video.src = url;
+    });
+  };
+
+  const handleHostLocalFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const ext = file.name.split('.').pop()?.toLowerCase();
+    if (ext === 'mkv' || ext === 'avi' || ext === 'mov') {
+      const proceed = window.confirm(
+        `Warning: You selected a .${ext} file ("${file.name}").\n\n` +
+        `Web browsers do not natively support playing .${ext} files. Other viewers in this watchroom will likely experience a black screen or playback errors.\n\n` +
+        `We strongly recommend converting this file to .mp4 (H.264 video + AAC audio) or .webm format.\n\n` +
+        `Do you want to proceed anyway?`
+      );
+      if (!proceed) {
+        if (e.target) e.target.value = "";
+        return;
+      }
+    }
+
+    setIsProcessingHostFile(true);
+    try {
+      console.log("[Host Local File Selection] Reading file:", file.name);
+
+      // Extract duration and resolution
+      const meta = await getVideoMetadata(file);
+      console.log("[Host Local File Selection] Extracted metadata:", meta);
+
+      // Calculate checksum in browser
+      let checksum = "";
+      try {
+        checksum = await computeSHA256(file);
+        console.log("[Host Local File Selection] Generated Checksum:", checksum);
+      } catch (err) {
+        console.warn("Checksum calculation failed on host", err);
+      }
+
+      // Create video object in database with source: 'local'
+      const payload = {
+        title: file.name,
+        fileName: file.name,
+        size: file.size,
+        duration: meta.duration || 180.0,
+        resolution: meta.resolution,
+        checksum: checksum || null
+      };
+
+      const localVideo = await api.createLocalVideoMetadata(payload);
+      console.log("[Host Local File Selection] Registered local video metadata on server:", localVideo);
+
+      // Change video for the room to this localVideo ID and send CHANGE_VIDEO broadcast
+      await api.changeVideo(roomCode, localVideo.id);
+      socketClientRef.current?.sendPlaybackSync('CHANGE_VIDEO', 0, localVideo.id);
+
+      // Set host's local video state directly as 'correct' and bypass verification checks
+      const objUrl = URL.createObjectURL(file);
+      localVideoObjectUrlRef.current = objUrl;
+      setLocalVideoUrl(objUrl);
+
+      setVerificationDetails({
+        nameMatch: true,
+        sizeMatch: true,
+        durationMatch: true,
+        checksumMatch: checksum ? true : null,
+        fileName: file.name,
+        fileSize: file.size,
+        fileDuration: meta.duration,
+        fileMimeType: file.type || "video/mp4",
+        fileChecksum: checksum
+      });
+      setVerificationStatus('correct');
+      setSelectedFileName(file.name);
+
+      // Send viewer ready status to unlock start playback
+      socketClientRef.current?.sendViewerReady(10.0);
+
+      // Close modal and reset view
+      setShowVideoModal(false);
+      setVideoModalView('options');
+      loadRoomInfo();
+    } catch (err: any) {
+      console.error("[Host Local File Selection] Error processing host local file:", err);
+      alert("Failed to parse local video metadata. Please verify the file is a valid video file.");
+    } finally {
+      setIsProcessingHostFile(false);
+      if (hostLocalFileInputRef.current) {
+        hostLocalFileInputRef.current.value = "";
+      }
+    }
+  };
+
+  const handleLocalFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) {
+      console.log("[Verification Debug] File selection cancelled or no file selected.");
+      return;
+    }
+
+    const ext = file.name.split('.').pop()?.toLowerCase();
+    if (ext === 'mkv' || ext === 'avi' || ext === 'mov') {
+      const proceed = window.confirm(
+        `Warning: You selected a .${ext} file ("${file.name}").\n\n` +
+        `Web browsers do not natively support playing .${ext} files. You will likely experience a black screen or playback errors.\n\n` +
+        `We strongly recommend converting this file to .mp4 (H.264 video + AAC audio) or .webm format.\n\n` +
+        `Do you want to proceed anyway?`
+      );
+      if (!proceed) {
+        if (e.target) e.target.value = "";
+        return;
+      }
+    }
+    const vid = room?.currentVideo;
+    if (!vid) {
+      console.warn("[Verification Debug] Cannot select file: No current room video metadata found.");
+      return;
+    }
+
+    console.log("[Verification Debug] =========================================");
+    console.log("[Verification Debug] LOCAL MOVIE SELECTION TRIGGERED");
+    console.log("[Verification Debug] =========================================");
+    console.log("[Verification Debug] Selected file object:", file);
+    console.log("[Verification Debug] File name:", file.name);
+    console.log("[Verification Debug] File size (bytes):", file.size);
+    console.log("[Verification Debug] MIME type:", file.type);
+    console.log("[Verification Debug] Expected Movie title:", vid.title);
+    console.log("[Verification Debug] Expected size:", vid.size);
+    console.log("[Verification Debug] Expected duration:", vid.duration);
+
+    setIsVerifying(true);
+    setVerificationStatus('verifying');
+    setSelectedFileName(file.name);
+
+    if (localVideoObjectUrlRef.current) {
+      URL.revokeObjectURL(localVideoObjectUrlRef.current);
+      localVideoObjectUrlRef.current = null;
+    }
+    setLocalVideoUrl(null);
+
+    // Bypass verification for Admin/Host
+    if (isAdmin) {
+      console.log("[Admin Local File Selection] Skipping verification checks for Admin. Directly selecting video.");
+      const objUrl = URL.createObjectURL(file);
+      localVideoObjectUrlRef.current = objUrl;
+      setLocalVideoUrl(objUrl);
+
+      setVerificationDetails({
+        nameMatch: true,
+        sizeMatch: true,
+        durationMatch: true,
+        checksumMatch: true,
+        fileName: file.name,
+        fileSize: file.size,
+        fileDuration: vid.duration || 0,
+        fileMimeType: file.type || "video/mp4",
+        fileChecksum: vid.checksum || "",
+      });
+
+      setVerificationStatus('correct');
+      socketClientRef.current?.sendViewerReady(10.0);
+      setIsVerifying(false);
+      if (videoFileInputRef.current) {
+        videoFileInputRef.current.value = '';
+      }
+      return;
+    }
+
+    try {
+      // 1. Name Match: case-insensitive, extension-stripped, robust space/underscore handling
+      const cleanString = (str: string) => str.replace(/\.[^.]+$/, '').toLowerCase().replace(/[-_\s]+/g, ' ').trim();
+      const cleanFile = cleanString(file.name);
+      const cleanExpected = cleanString(vid.title || '');
+      const nameMatch = cleanFile === cleanExpected || cleanFile.includes(cleanExpected) || cleanExpected.includes(cleanFile);
+
+      // 2. Size Match: matches or within 1% tolerance
+      const sizeDiff = Math.abs(file.size - (vid.size || 0));
+      const sizeTolerance = (vid.size || 0) * 0.01;
+      const sizeMatch = (vid.size && vid.size > 0) ? (sizeDiff <= sizeTolerance) : true;
+
+      // 3. Duration Match: matches within ±2 seconds
+      const fileDuration = await getVideoDuration(file);
+      console.log("[Verification Debug] Extracted duration (seconds):", fileDuration);
+      
+      const durationDiff = Math.abs(fileDuration - (vid.duration || 0));
+      const durationMatch = (vid.duration && vid.duration > 0) 
+        ? (fileDuration > 0 && durationDiff <= 2) 
+        : true;
+
+      // 4. SHA-256 Checksum: preferred, calculated for files < 150MB to avoid freezing
+      let fileChecksum = '';
+      let checksumMatch: boolean | null = null;
+      if (vid.checksum) {
+        if (file.size < 150 * 1024 * 1024) {
+          try {
+            console.log("[Verification Debug] Calculating SHA-256 checksum...");
+            fileChecksum = await computeSHA256(file);
+            checksumMatch = fileChecksum === vid.checksum;
+            console.log("[Verification Debug] Computed checksum:", fileChecksum);
+          } catch (e) {
+            console.warn("[Verification Debug] Checksum computation failed:", e);
+          }
+        } else {
+          console.log("[Verification Debug] File size too large (>150MB). Skipping checksum calculation to prevent tab crash.");
+        }
+      }
+
+      const details: VerificationDetails = {
+        nameMatch,
+        sizeMatch,
+        durationMatch,
+        checksumMatch,
+        fileName: file.name,
+        fileSize: file.size,
+        fileDuration,
+        fileMimeType: file.type,
+        fileChecksum,
+      };
+      setVerificationDetails(details);
+
+      // Verification decision: all three checks must pass for viewers
+      // For Admin, we don't display errors or block them as requested
+      const verified = isAdmin ? true : (nameMatch && sizeMatch && durationMatch && (checksumMatch !== false));
+
+      console.log("[Verification Debug] Verification checks:", { nameMatch, sizeMatch, durationMatch, checksumMatch });
+      console.log("[Verification Debug] Verification result:", verified);
+      
+      if (!verified) {
+        console.log("[Verification Debug] Reason for failure:", {
+          nameMismatch: !nameMatch ? `Clean selected name "${cleanFile}" did not match expected "${cleanExpected}"` : null,
+          sizeMismatch: !sizeMatch ? `Selected size ${file.size} B is outside 1% tolerance of expected ${vid.size} B` : null,
+          durationMismatch: !durationMatch ? `Selected duration ${fileDuration}s is outside 2s tolerance of expected ${vid.duration}s` : null,
+          checksumMismatch: checksumMatch === false ? `SHA-256 checksum mismatch` : null
+        });
+      }
+
+      if (verified) {
+        const objUrl = URL.createObjectURL(file);
+        localVideoObjectUrlRef.current = objUrl;
+        setLocalVideoUrl(objUrl);
+        setVerificationStatus('correct');
+        socketClientRef.current?.sendViewerReady(10.0);
+      } else {
+        setVerificationStatus('wrong');
+        socketClientRef.current?.sendViewerReady(0.0);
+      }
+    } catch (err) {
+      console.error('[Verification Debug] Error in verification workflow:', err);
+      setVerificationStatus('wrong');
+      setVerificationDetails(null);
+      socketClientRef.current?.sendViewerReady(0.0);
+    } finally {
+      setIsVerifying(false);
+      if (videoFileInputRef.current) {
+        videoFileInputRef.current.value = '';
+      }
+    }
+  };
+
+  const emojis = ['😀', '😂', '🔥', '🎉', '🍿', '👍', '❤️', '😮', '😮\u200d💨', '👏'];
+
+  // ── Render video area ──────────────────────────────────────────────────────
+  const renderVideoArea = () => {
+    const vid = room?.currentVideo;
+
+    // ── Phase 0: No movie selected by host yet ──────────────────────────────
+    if (!vid) {
+      return (
+        <motion.div
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="w-full rounded-2xl overflow-hidden bg-[#111520] border border-[#263044] shadow-2xl"
+        >
+          <div className="h-0.5 bg-gradient-to-r from-transparent via-[#e11d48]/70 to-[#2563eb]/70" />
+
+          <div className="flex flex-col items-center justify-center py-16 sm:py-20 px-6 sm:px-8 text-center">
+            <div className="mb-6 w-20 h-20 rounded-2xl bg-[#161b29] border border-[#263044] flex items-center justify-center">
+              <Clapperboard className="w-9 h-9 text-[#94a3b8]" aria-hidden="true" />
+            </div>
+
+            <h3 className="text-xl font-bold text-[#f8fafc] tracking-tight mb-2.5">
+              {hasRoomFullAccess ? 'Choose a Movie to Broadcast' : 'No Movie Selected Yet'}
+            </h3>
+            <p className="text-sm text-[#94a3b8] max-w-md leading-relaxed">
+              {hasRoomFullAccess
+                ? 'Select a movie from the library or your device. Once ready, everyone watches together in sync.'
+                : 'The host has not chosen a movie yet. You will see it here as soon as it starts.'}
+            </p>
+
+            {hasRoomFullAccess ? (
+              <div className="mt-7">
+                <Button
+                  type="button"
+                  variant="brand"
+                  size="lg"
+                  onClick={() => setShowVideoModal(true)}
+                >
+                  <Film className="w-5 h-5" aria-hidden="true" />
+                  Browse Library
+                </Button>
+              </div>
+            ) : (
+              <div className="mt-7">
+                <StatusBadge tone="info">
+                  <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+                  Waiting for host to select a movie...
+                </StatusBadge>
+              </div>
+            )}
+          </div>
+        </motion.div>
+      );
+    }
+
+    // ── Phase 1+: Google Drive Direct / Adaptive Streaming ────────────────
+    if (vid.source === 'drive') {
+      return (
+        <div className="space-y-5">
+          {driveSharingNotice && hasRoomFullAccess && (
+            <AlertBanner tone="info" message={driveSharingNotice} />
+          )}
+
+          {drivePlaybackLoading ? (
+            <div
+              className="w-full rounded-2xl overflow-hidden bg-[#05070b] border border-[#263044] flex flex-col items-center justify-center p-6 text-center gap-3"
+              style={{ aspectRatio: '16/9' }}
+            >
+              <RefreshCw className="w-8 h-8 text-[#8B5CF6] animate-spin" aria-hidden="true" />
+              <p className="text-sm font-semibold text-[#f8fafc]">Preparing Google Drive Stream...</p>
+              <p className="text-xs text-[#94a3b8] max-w-sm">
+                Verifying your Drive access and probing Range headers for instant seeking.
+              </p>
+            </div>
+          ) : drivePlaybackError ? (
+            <div
+              className="w-full rounded-2xl overflow-hidden bg-[#0b0f18] border border-rose-500/35 flex flex-col items-center justify-center p-6 text-center gap-4"
+              style={{ aspectRatio: '16/9' }}
+            >
+              <div className="w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center">
+                <AlertCircle className="w-6 h-6 text-rose-400" aria-hidden="true" />
+              </div>
+              <div className="max-w-md space-y-1.5">
+                <p className="text-sm font-bold text-[#f8fafc]">Google Drive Playback Unavailable</p>
+                <p className="text-xs text-[#cbd5e1] leading-relaxed">{drivePlaybackError}</p>
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-2.5">
+                <Button
+                  type="button"
+                  variant="brand"
+                  size="sm"
+                  onClick={() => setDrivePlaybackRetryNonce((n) => n + 1)}
+                >
+                  <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                  Retry
+                </Button>
+                {driveConnectNeeded && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={handleConnectGoogleDriveFromRoom}
+                  >
+                    <HardDrive className="w-3.5 h-3.5" aria-hidden="true" />
+                    Connect Google Drive
+                  </Button>
+                )}
+              </div>
+            </div>
+          ) : drivePlayback && (!drivePlayback.mediaUrl || drivePlayback.usesPreviewFallback) && drivePlayback.session.previewUrl ? (
+            <div className="space-y-3">
+              {drivePlayback.compatibilityMessage && (
+                <AlertBanner tone="warning" message={drivePlayback.compatibilityMessage} />
+              )}
+              <div
+                className="w-full rounded-2xl overflow-hidden border border-[#263044] bg-black"
+                style={{ aspectRatio: '16/9' }}
+              >
+                <iframe
+                  title={vid.title || 'Google Drive Preview'}
+                  src={drivePlayback.session.previewUrl}
+                  className="w-full h-full border-0"
+                  allow="autoplay; fullscreen"
+                  allowFullScreen
+                />
+              </div>
+            </div>
+          ) : drivePlayback?.mediaUrl ? (
+            <VideoPlayer
+              videoUrl={drivePlayback.mediaUrl}
+              crossOrigin={drivePlayback.requiresCredentialsCookie ? 'use-credentials' : undefined}
+              isAdmin={hasRoomFullAccess}
+              currentUsername={username}
+              videoSource="drive"
+              isPlayDisabled={!hasRoomFullAccess}
+              adaptiveSupported={drivePlayback.session.adaptiveSupported}
+              adaptiveManifestType={drivePlayback.session.adaptiveManifestType}
+              qualities={drivePlayback.session.qualities}
+              previewFallbackUrl={drivePlayback.session.previewUrl}
+              compatibilityWarning={drivePlayback.compatibilityMessage}
+              initialPlaybackMethod={drivePlayback.session.playbackMethod}
+              onRetry={() => setDrivePlaybackRetryNonce((n) => n + 1)}
+              onQualityChange={(qualityLabel) =>
+                handlePlaybackChange('QUALITY_CHANGED', 0, { quality: qualityLabel })
+              }
+              onPlaybackEnded={(t) => {
+                if (hasRoomFullAccess) handlePlaybackChange('VIDEO_ENDED', t);
+              }}
+              onPlaybackChange={handlePlaybackChange}
+              syncState={syncState}
+            />
+          ) : null}
+
+          <div className="rounded-2xl bg-[var(--mb-bg-surface)] border border-[var(--mb-border-subtle)] p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4">
+            <div className="min-w-0 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <StatusBadge tone="info">Google Drive</StatusBadge>
+                {drivePlayback?.session?.supportsRange && (
+                  <StatusBadge tone="success">Range Seeking Ready</StatusBadge>
+                )}
+              </div>
+              <h3 className="text-base font-bold text-[var(--mb-text-primary)] truncate">{vid.title}</h3>
+              <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--mb-text-muted)] tabular-nums">
+                {vid.duration > 0 && <span>{formatDuration(vid.duration)}</span>}
+                {vid.size > 0 && <span>{formatBytes(vid.size)}</span>}
+                {vid.resolution && <span>{vid.resolution}</span>}
+              </div>
+            </div>
+            {hasRoomFullAccess && (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => setShowVideoModal(true)}
+              >
+                <Film className="w-4 h-4" aria-hidden="true" />
+                Change Video
+              </Button>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    // ── Phase 1+: Direct Server-Uploaded Movie ───────────────────────────────
+    if (vid.source === 'upload') {
+      const apiBase = (import.meta.env?.VITE_API_URL || '').replace(/\/$/, '').replace(/\/api$/, '');
+      const uploadUrl = vid.downloadUrl
+        ? (vid.downloadUrl.startsWith('http') ? vid.downloadUrl : `${apiBase}${vid.downloadUrl}`)
+        : `${apiBase}/api/videos/${vid.id}/stream`;
+      return (
+        <div className="space-y-5">
+          <VideoPlayer
+            videoUrl={uploadUrl}
+            crossOrigin="use-credentials"
+            isAdmin={hasRoomFullAccess}
+            currentUsername={username}
+            videoSource="remote"
+            isPlayDisabled={!hasRoomFullAccess}
+            onPlaybackEnded={(t) => {
+              if (hasRoomFullAccess) handlePlaybackChange('VIDEO_ENDED', t);
+            }}
+            onPlaybackChange={handlePlaybackChange}
+            syncState={syncState}
+          />
+          <div className="rounded-2xl bg-[var(--mb-bg-surface)] border border-[var(--mb-border-subtle)] p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4">
+            <div className="min-w-0 space-y-1">
+              <StatusBadge tone="neutral">Uploaded Video</StatusBadge>
+              <h3 className="text-base font-bold text-[var(--mb-text-primary)] truncate">{vid.title}</h3>
+            </div>
+            {hasRoomFullAccess && (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => setShowVideoModal(true)}
+              >
+                <Film className="w-4 h-4" aria-hidden="true" />
+                Change Video
+              </Button>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    // ── Phase 1+: Local movie selected — SHA-256 verification workflow card ──
+    return (
+      <div className="space-y-5">
+        {/* ── Video Player (shown only after successful verification) ── */}
+        <AnimatePresence>
+          {verificationStatus === 'correct' && localVideoUrl && (
+            <motion.div
+              key="player"
+              initial={{ opacity: 0, scale: 0.98 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.98 }}
+              transition={{ duration: 0.25 }}
+            >
+              <VideoPlayer
+                videoUrl={localVideoUrl}
+                isAdmin={hasRoomFullAccess}
+                currentUsername={username}
+                videoSource={
+                  vid?.source === 'local'
+                    ? 'local'
+                    : vid?.source === 'drive'
+                      ? 'drive'
+                      : 'remote'
+                }
+                isPlayDisabled={
+                  hasRoomFullAccess ? (viewerReadyStatus ? !viewerReadyStatus.allReady : true) : true
+                }
+                onPlaybackChange={handlePlaybackChange}
+                syncState={syncState}
+              />
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* ── Placeholder screen while not yet verified ── */}
+        <AnimatePresence>
+          {verificationStatus !== 'correct' && (
+            <motion.div
+              key="placeholder"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0, scale: 0.98 }}
+              className="w-full rounded-2xl overflow-hidden relative bg-[#05070b] border border-[#263044]"
+              style={{ aspectRatio: '16/9' }}
+            >
+              <div className="absolute inset-0 flex flex-col items-center justify-center p-6">
+                <AnimatePresence mode="wait">
+                  {verificationStatus === 'verifying' && (
+                    <motion.div
+                      key="verifying"
+                      initial={{ opacity: 0, scale: 0.95 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={{ opacity: 0 }}
+                      className="flex flex-col items-center gap-4 text-center"
+                    >
+                      <div className="w-16 h-16 rounded-2xl bg-[#111520] border border-[#263044] flex items-center justify-center">
+                        <RefreshCw className="w-7 h-7 text-[#60a5fa] animate-spin" aria-hidden="true" />
+                      </div>
+                      <div>
+                        <p className="font-bold text-[#f8fafc] text-sm">Verifying Movie File...</p>
+                        <p className="text-xs text-[#94a3b8] mt-1">
+                          Computing SHA-256 checksum for {selectedFileName || 'your file'}
+                        </p>
+                      </div>
+                    </motion.div>
+                  )}
+
+                  {verificationStatus === 'wrong' && (
+                    <motion.div
+                      key="wrong"
+                      initial={{ opacity: 0, scale: 0.95 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={{ opacity: 0 }}
+                      className="flex flex-col items-center gap-4 max-w-sm text-center"
+                    >
+                      <div className="w-16 h-16 rounded-2xl bg-rose-500/10 border border-rose-500/30 flex items-center justify-center">
+                        <ShieldX className="w-8 h-8 text-rose-400" aria-hidden="true" />
+                      </div>
+                      <div>
+                        <p className="font-bold text-rose-300 text-sm">Incorrect Movie File</p>
+                        <p className="text-xs text-[#94a3b8] mt-1.5 leading-relaxed">
+                          The selected file does not match the movie chosen by the host. Please pick
+                          the matching file below.
+                        </p>
+                      </div>
+                    </motion.div>
+                  )}
+
+                  {verificationStatus === 'unselected' && (
+                    <motion.div
+                      key="idle"
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: 1 }}
+                      exit={{ opacity: 0 }}
+                      className="flex flex-col items-center gap-4 text-center max-w-sm"
+                    >
+                      <div className="w-16 h-16 rounded-2xl bg-[#111520] border border-[#263044] flex items-center justify-center">
+                        <Film className="w-8 h-8 text-[#94a3b8]" aria-hidden="true" />
+                      </div>
+                      <div>
+                        <p className="font-bold text-[#f8fafc] text-sm">Awaiting Local Movie File</p>
+                        <p className="text-xs text-[#94a3b8] mt-1 leading-relaxed">
+                          Download the movie below if needed, then select your local file to verify
+                          synchronization readiness.
+                        </p>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* ── Movie Metadata + Verification Action Card ── */}
+        <motion.div
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="rounded-2xl overflow-hidden bg-[#111520] border border-[#263044] shadow-xl"
+        >
+          <div className="h-0.5 bg-gradient-to-r from-transparent via-[#2563eb]/60 to-[#e11d48]/60" />
+
+          <div className="p-5 sm:p-6 space-y-5">
+            {/* Movie info row */}
+            <div className="flex items-start gap-4">
+              <div className="shrink-0 w-14 h-20 rounded-xl bg-[#161b29] border border-[#263044] flex items-center justify-center">
+                <Film className="w-6 h-6 text-[#e11d48]" aria-hidden="true" />
+              </div>
+
+              <div className="flex-1 min-w-0">
+                <div className="flex flex-wrap items-center gap-2 mb-1.5">
+                  {vid.source === 'drive' && <StatusBadge tone="info">Google Drive</StatusBadge>}
+                  {vid.source === 'local' && (
+                    <StatusBadge tone="neutral">Local Movie (Host Computer)</StatusBadge>
+                  )}
+                </div>
+                <h3 className="text-base font-bold text-[#f8fafc] truncate">{vid.title}</h3>
+                {vid.description && (
+                  <p className="text-sm text-[#94a3b8] mt-1 line-clamp-2">{vid.description}</p>
+                )}
+
+                {/* Metadata pills */}
+                <div className="flex flex-wrap items-center gap-2 mt-3 tabular-nums">
+                  {vid.duration > 0 && (
+                    <span className="inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-lg bg-[#161b29] border border-[#263044] text-[#cbd5e1]">
+                      <Clock className="w-3.5 h-3.5 text-[#94a3b8]" aria-hidden="true" />
+                      {formatDuration(vid.duration)}
+                    </span>
+                  )}
+                  {vid.size > 0 && (
+                    <span className="inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-lg bg-[#161b29] border border-[#263044] text-[#cbd5e1]">
+                      <Download className="w-3.5 h-3.5 text-[#94a3b8]" aria-hidden="true" />
+                      {formatBytes(vid.size)}
+                    </span>
+                  )}
+                  {vid.resolution && (
+                    <span className="inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-lg bg-[#161b29] border border-[#263044] text-[#cbd5e1]">
+                      <Monitor className="w-3.5 h-3.5 text-[#60a5fa]" aria-hidden="true" />
+                      {vid.resolution}
+                    </span>
+                  )}
+                  {vid.checksum && (
+                    <span className="inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/25 text-emerald-300">
+                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
+                      SHA-256 Verified
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Step instructions */}
+            <div className="flex items-start gap-3 px-4 py-3 rounded-xl bg-[#161b29] border border-[#263044]">
+              <Info className="w-4 h-4 text-[#60a5fa] shrink-0 mt-0.5" aria-hidden="true" />
+              <p className="text-xs text-[#cbd5e1] leading-relaxed">
+                {vid.source !== 'local' ? (
+                  <>
+                    <strong className="text-[#f8fafc]">Step 1:</strong> Click{' '}
+                    <strong className="text-[#f8fafc]">Download Movie</strong> to save a copy
+                    locally. <strong className="text-[#f8fafc]">Step 2:</strong> Click{' '}
+                    <strong className="text-[#f8fafc]">Select Local Movie</strong> so Movbee can
+                    verify frame-accurate sync.
+                  </>
+                ) : (
+                  <>
+                    This movie is loaded from the host&apos;s computer. Click{' '}
+                    <strong className="text-[#f8fafc]">Select Local Movie</strong> to choose your
+                    matching local copy for verification.
+                  </>
+                )}
+              </p>
+            </div>
+
+            {/* Action Buttons */}
+            <div className="flex flex-col sm:flex-row gap-3">
+              {vid.source !== 'local' && (
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="lg"
+                  fullWidth
+                  onClick={handleDownloadVideo}
+                >
+                  <Download className="w-5 h-5" aria-hidden="true" />
+                  Download Movie
+                </Button>
+              )}
+
+              <Button
+                type="button"
+                variant="secondary"
+                size="lg"
+                fullWidth
+                loading={isVerifying}
+                disabled={isVerifying}
+                onClick={() => videoFileInputRef.current?.click()}
+              >
+                {!isVerifying && (
+                  <FolderOpen className="w-5 h-5 text-amber-400" aria-hidden="true" />
+                )}
+                {isVerifying ? 'Verifying File...' : 'Select Local Movie'}
+              </Button>
+
+              <input
+                type="file"
+                ref={videoFileInputRef}
+                onChange={handleLocalFileSelect}
+                accept="video/mp4,video/x-matroska,.mkv,video/avi,.avi,video/quicktime,video/webm,.mp4,.mkv,.avi,.mov,.webm"
+                className="hidden"
+              />
+            </div>
+
+            {/* Selected file badge */}
+            <AnimatePresence>
+              {selectedFileName && (
+                <motion.div
+                  key="filebadge"
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -6 }}
+                  className="flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-[#161b29] border border-[#263044]"
+                >
+                  <FolderOpen className="w-4 h-4 shrink-0 text-amber-400" aria-hidden="true" />
+                  <span className="text-xs font-mono truncate text-[#cbd5e1]">
+                    {selectedFileName}
+                  </span>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            {/* Verification Result Banner */}
+            <AnimatePresence>
+              {verificationStatus !== 'unselected' && verificationDetails && (
+                <motion.div
+                  key="result"
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  className={`rounded-xl overflow-hidden border ${
+                    verificationStatus === 'correct'
+                      ? 'border-emerald-500/35 bg-emerald-950/20'
+                      : 'border-rose-500/35 bg-rose-950/20'
+                  }`}
+                >
+                  <div
+                    className={`flex items-center gap-3 px-4 sm:px-5 py-3.5 border-b ${
+                      verificationStatus === 'correct'
+                        ? 'border-emerald-500/20'
+                        : 'border-rose-500/20'
+                    }`}
+                  >
+                    {verificationStatus === 'correct' ? (
+                      <ShieldCheck className="w-6 h-6 text-emerald-400 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <ShieldX className="w-6 h-6 text-rose-400 shrink-0" aria-hidden="true" />
+                    )}
+                    <div>
+                      <p
+                        className={`text-sm font-bold ${
+                          verificationStatus === 'correct' ? 'text-emerald-300' : 'text-rose-300'
+                        }`}
+                      >
+                        {verificationStatus === 'correct'
+                          ? 'Correct Movie Selected'
+                          : 'Wrong Movie Selected'}
+                      </p>
+                      <p className="text-xs text-[#94a3b8] mt-0.5">
+                        {verificationStatus === 'correct'
+                          ? 'Verification passed — ready for synchronized playback'
+                          : 'Please choose the file that matches the host selection.'}
+                      </p>
+                    </div>
+                  </div>
+
+                  {verificationStatus === 'wrong' && (
+                    <div className="px-4 sm:px-5 py-3 space-y-1.5 bg-rose-950/30 border-b border-rose-500/15">
+                      <p className="text-xs font-bold text-rose-300">Failed verification checks:</p>
+                      <ul className="text-xs space-y-1 list-disc pl-4 text-[#cbd5e1] tabular-nums">
+                        {!verificationDetails.nameMatch && (
+                          <li>
+                            <span className="text-rose-300 font-semibold">File name mismatch:</span>{' '}
+                            Does not match &ldquo;{room?.currentVideo?.title}&rdquo;
+                          </li>
+                        )}
+                        {!verificationDetails.sizeMatch && (
+                          <li>
+                            <span className="text-rose-300 font-semibold">File size mismatch:</span>{' '}
+                            Expected within 1% of {formatBytes(room?.currentVideo?.size || 0)}
+                          </li>
+                        )}
+                        {!verificationDetails.durationMatch && (
+                          <li>
+                            <span className="text-rose-300 font-semibold">Duration mismatch:</span>{' '}
+                            Expected within 2s of {formatDuration(room?.currentVideo?.duration || 0)}
+                          </li>
+                        )}
+                      </ul>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-px bg-[#263044]">
+                    {[
+                      {
+                        label: 'File Name',
+                        value: verificationDetails.fileName,
+                        match: verificationDetails.nameMatch,
+                      },
+                      {
+                        label: 'File Size',
+                        value: `${formatBytes(verificationDetails.fileSize)} (${verificationDetails.fileSize} bytes)`,
+                        match: verificationDetails.sizeMatch,
+                      },
+                      {
+                        label: 'Duration',
+                        value: `${formatDuration(verificationDetails.fileDuration)} (${Math.round(verificationDetails.fileDuration)}s)`,
+                        match: verificationDetails.durationMatch,
+                      },
+                      {
+                        label: 'MIME Type',
+                        value: verificationDetails.fileMimeType || 'video/unknown',
+                        match: true,
+                      },
+                      ...(verificationDetails.fileChecksum
+                        ? [
+                            {
+                              label: 'SHA-256',
+                              value: `${verificationDetails.fileChecksum.slice(0, 8)}...${verificationDetails.fileChecksum.slice(-8)}`,
+                              match: verificationDetails.checksumMatch,
+                            },
+                          ]
+                        : []),
+                    ].map(({ label, value, match }) => (
+                      <div key={label} className="px-4 py-3 bg-[#111520]">
+                        <p className="text-xs font-medium text-[#94a3b8] mb-0.5">{label}</p>
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={`text-xs font-mono truncate tabular-nums ${
+                              match === true
+                                ? 'text-emerald-300'
+                                : match === false
+                                  ? 'text-rose-300'
+                                  : 'text-[#cbd5e1]'
+                            }`}
+                          >
+                            {value}
+                          </span>
+                          {match === true && (
+                            <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" aria-hidden="true" />
+                          )}
+                          {match === false && (
+                            <ShieldX className="w-3.5 h-3.5 text-rose-400 shrink-0" aria-hidden="true" />
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+        </motion.div>
+
+        {/* ── Readiness Panel ── */}
+        <AnimatePresence>
+          {vid && (isWaitingForViewers || viewerReadyStatus) && (
+            <motion.div
+              key="readiness"
+              initial={{ opacity: 0, y: -6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              className={`p-5 rounded-2xl border ${
+                viewerReadyStatus?.allReady
+                  ? 'bg-emerald-950/20 border-emerald-500/35'
+                  : 'bg-[#111520] border-[#263044]'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                <div className="flex items-center gap-2.5">
+                  {viewerReadyStatus?.allReady ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" />
+                  ) : (
+                    <Clock className="w-4 h-4 text-[#60a5fa] shrink-0" aria-hidden="true" />
+                  )}
+                  <span
+                    className={`text-sm font-semibold ${
+                      viewerReadyStatus?.allReady ? 'text-emerald-300' : 'text-[#e2e8f0]'
+                    }`}
+                  >
+                    {viewerReadyStatus?.allReady
+                      ? 'All participants ready — Host can start playback'
+                      : 'Waiting for participants to verify their local copy...'}
+                  </span>
+                </div>
+                <StatusBadge tone={viewerReadyStatus?.allReady ? 'success' : 'info'}>
+                  <span className="tabular-nums font-mono">
+                    {viewerReadyStatus
+                      ? `${viewerReadyStatus.readyViewers} / ${viewerReadyStatus.totalViewers} Ready`
+                      : '0 / 0 Ready'}
+                  </span>
+                </StatusBadge>
+              </div>
+
+              {viewerReadyStatus && viewerReadyStatus.viewers.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {viewerReadyStatus.viewers.map((v) => (
+                    <div
+                      key={v.username}
+                      className={`inline-flex items-center gap-2 text-xs px-3 py-1.5 rounded-xl border ${
+                        v.isReady
+                          ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-300'
+                          : 'bg-[#161b29] border-[#263044] text-[#cbd5e1]'
+                      }`}
+                    >
+                      <span
+                        className={`w-2 h-2 rounded-full shrink-0 ${
+                          v.isReady ? 'bg-emerald-400' : 'bg-amber-400'
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <span className="font-semibold">{v.username}</span>
+                      <span className="text-[#94a3b8]">
+                        {v.isReady
+                          ? v.username === room?.creator?.username
+                            ? 'Host Ready'
+                            : 'Ready'
+                          : 'Selecting...'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+    );
+  };
+
+  const isBrowserFocus = (workspaceMode === 'browser' || workspaceMode === 'youtube') && browserFocusMode;
+
+  useEffect(() => {
+    const rootEl = roomRootRef.current;
+    const handleFullscreenChange = () => {
+      // Distinguish Movbee Shared Browser app fullscreen from inner HTML5 VideoPlayer fullscreen
+      const fsEl = document.fullscreenElement;
+      if (!fsEl) {
+        setBrowserFocusMode(false);
+        return;
+      }
+      const isVideoFs = Boolean(
+        fsEl.tagName === 'VIDEO' ||
+        fsEl.classList?.contains('video-js') ||
+        fsEl.closest?.('.video-player-container') ||
+        fsEl.getAttribute?.('data-video-player') === 'true'
+      );
+      if (isVideoFs) {
+        setBrowserFocusMode(false);
+        return;
+      }
+      const isBrowserFs = Boolean(
+        fsEl === roomRootRef.current ||
+        roomRootRef.current?.contains(fsEl) ||
+        fsEl === document.documentElement ||
+        fsEl === document.body
+      );
+      setBrowserFocusMode(isBrowserFs);
+    };
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', handleFullscreenChange);
+      if (rootEl && document.fullscreenElement === rootEl) {
+        document.exitFullscreen().catch(() => {});
+      }
+    };
+  }, []);
+
+  const handleToggleBrowserFullscreen = React.useCallback(() => {
+    if (document.fullscreenElement) {
+      setBrowserFocusMode(false);
+      document.exitFullscreen().catch(() => {});
+      return;
+    }
+    const target = roomRootRef.current || document.documentElement;
+    if (target && typeof target.requestFullscreen === 'function') {
+      target.requestFullscreen().catch(() => {});
+    }
+  }, []);
+
+  useEffect(() => {
+    if (workspaceMode === 'video' && browserFocusMode) {
+      setBrowserFocusMode(false);
+      if (roomRootRef.current && document.fullscreenElement === roomRootRef.current) {
+        document.exitFullscreen().catch(() => {});
+      }
+    }
+  }, [workspaceMode, browserFocusMode]);
+
+  if (joinPhase !== 'joined') {
+    return (
+      <div className="min-h-screen bg-[#090b10] text-[#f8fafc] flex flex-col items-center justify-center p-4 sm:p-6">
+        <div className="mb-6">
+          <BrandLogo size="sm" showTagline={false} />
+        </div>
+        <div className="w-full max-w-md p-6 sm:p-8 rounded-2xl bg-[#111520] border border-[#263044] shadow-2xl space-y-6">
+          {joinPhase === 'loading' && (
+            <div className="text-center space-y-4 py-4">
+              <RefreshCw className="w-8 h-8 text-[#60a5fa] animate-spin mx-auto" aria-hidden="true" />
+              <h1 className="text-lg font-bold text-[#f8fafc] tabular-nums">
+                Joining Watchroom {roomCode}
+              </h1>
+              <p className="text-sm text-[#94a3b8]">Verifying room status and membership...</p>
+            </div>
+          )}
+
+          {joinPhase === 'password_required' && (
+            <form onSubmit={handlePasswordJoinSubmit} className="space-y-5">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 bg-amber-500/10 border border-amber-500/30 rounded-xl text-amber-400">
+                  <Lock className="w-5 h-5" aria-hidden="true" />
+                </div>
+                <div>
+                  <h1 className="text-lg font-bold text-[#f8fafc]">Password Required</h1>
+                  <p className="text-xs text-[#94a3b8] font-mono tabular-nums">
+                    Room Code: {roomCode}
+                  </p>
+                </div>
+              </div>
+              <p className="text-sm text-[#cbd5e1] leading-relaxed">
+                This room is password-protected. Enter the room password provided by the host to join.
+              </p>
+              {roomPasswordError && (
+                <AlertBanner tone="error" message={roomPasswordError} />
+              )}
+              <InputField
+                label="Room password"
+                type="password"
+                value={roomPasswordInput}
+                onChange={(e) => setRoomPasswordInput(e.target.value)}
+                placeholder="Enter room password"
+                autoComplete="off"
+                disabled={isSubmittingPassword}
+                autoFocus
+              />
+              <div className="flex items-center gap-3">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => navigate('/dashboard')}
+                >
+                  <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+                  Dashboard
+                </Button>
+                <Button
+                  type="submit"
+                  variant="primary"
+                  fullWidth
+                  loading={isSubmittingPassword}
+                  disabled={isSubmittingPassword}
+                >
+                  {isSubmittingPassword ? 'Joining...' : 'Unlock & Join Room'}
+                </Button>
+              </div>
+            </form>
+          )}
+
+          {(joinPhase === 'not_found' || joinPhase === 'ended' || joinPhase === 'error') && (
+            <EmptyState
+              icon={<AlertCircle className="w-6 h-6 text-rose-400" aria-hidden="true" />}
+              title={
+                joinPhase === 'not_found'
+                  ? 'Room Not Found'
+                  : joinPhase === 'ended'
+                    ? 'Room Session Ended'
+                    : 'Unable to Join Room'
+              }
+              description={joinErrorMessage || 'Please check the room link and try again.'}
+              action={
+                <div className="flex flex-wrap items-center justify-center gap-3">
+                  {joinPhase === 'error' && (
+                    <Button type="button" variant="primary" onClick={() => loadRoomInfo()}>
+                      Try Again
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={() => navigate('/dashboard')}
+                  >
+                    <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+                    Back to Dashboard
+                  </Button>
+                </div>
+              }
+            />
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      ref={roomRootRef}
+      className={`mb-app-shell ${
+        isBrowserFocus
+          ? 'h-dvh w-screen overflow-hidden'
+          : 'min-h-screen lg:h-screen lg:overflow-hidden'
+      } bg-[var(--mb-bg-canvas)] text-[var(--mb-text-primary)] flex flex-col`}
+    >
+      {/* Header (hidden in Shared Browser Focus Mode to maximize browser workspace) */}
+      {!isBrowserFocus && (
+        <header className="px-4 sm:px-6 py-3 bg-[var(--mb-bg-nav)]/95 border-b border-[var(--mb-border-subtle)] backdrop-blur-md flex flex-wrap justify-between items-center gap-3 z-40">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => navigate('/dashboard')}
+              title="Back to Movbee Home"
+              aria-label="Back to Movbee Home"
+              className="rounded-lg hover:bg-[var(--mb-bg-elevated)] p-1 transition-colors"
+            >
+              <BrandLogo size="sm" showText={false} showTagline={false} />
+            </button>
+            <div className="min-w-0">
+              <h1 className="text-sm sm:text-base font-bold text-[var(--mb-text-primary)] leading-tight truncate">
+                {room ? room.name : 'Movbee Watchroom'}
+              </h1>
+              <div className="flex flex-wrap items-center gap-2 mt-1">
+                <span className="text-xs font-semibold bg-[var(--mb-bg-surface)] px-2 py-0.5 border border-[var(--mb-border-subtle)] rounded-md font-mono text-[var(--mb-accent-secondary)] tabular-nums">
+                  CODE: {roomCode}
+                </span>
+                <IconButton
+                  icon={
+                    copied ? (
+                      <Check className="w-3.5 h-3.5 text-emerald-500" aria-hidden="true" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                    )
+                  }
+                  label="Copy room code"
+                  tooltip="Copy Room Code"
+                  variant="ghost"
+                  size="sm"
+                  onClick={copyRoomCode}
+                />
+                <button
+                  type="button"
+                  onClick={handleShareRoomLink}
+                  className="min-h-[32px] px-2.5 py-1 bg-[var(--mb-accent-soft)] hover:opacity-90 border border-[var(--mb-accent-control)]/35 text-[var(--mb-accent-control)] rounded-lg transition-colors text-xs font-semibold inline-flex items-center gap-1.5"
+                  title="Share Room Link"
+                >
+                  {shareFeedback?.ok ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-500" aria-hidden="true" />
+                  ) : (
+                    <Share2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  )}
+                  <span>Share Room</span>
+                </button>
+                {shareFeedback && (
+                  <span
+                    role="status"
+                    className={`text-xs font-medium ${
+                      shareFeedback.ok ? 'text-emerald-500' : 'text-amber-500'
+                    }`}
+                  >
+                    {shareFeedback.message}
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <IconButton
+              icon={
+                resolvedMode === 'dark' ? (
+                  <Sun className="w-4 h-4" aria-hidden="true" />
+                ) : (
+                  <Moon className="w-4 h-4" aria-hidden="true" />
+                )
+              }
+              label={resolvedMode === 'dark' ? 'Switch to Light theme' : 'Switch to Dark theme'}
+              tooltip={resolvedMode === 'dark' ? 'Light theme' : 'Dark theme'}
+              variant="secondary"
+              size="sm"
+              onClick={toggleMode}
+              className="rounded-full"
+            />
+            {isAdmin && (
+              <>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    setManagePasswordInput('');
+                    setManagePasswordStatus(null);
+                    setShowPasswordModal(true);
+                  }}
+                  title="Manage Room Password"
+                  className={
+                    room?.isPasswordProtected
+                      ? '!bg-amber-500/10 !border-amber-500/35 !text-amber-500 hover:!bg-amber-500/20'
+                      : ''
+                  }
+                >
+                  <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{room?.isPasswordProtected ? 'Password On' : 'Set Password'}</span>
+                </Button>
+              </>
+            )}
+            {hasRoomFullAccess && (
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                onClick={() => setShowVideoModal(true)}
+              >
+                <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
+                Select Video
+              </Button>
+            )}
+            <Button
+              type="button"
+              variant="danger"
+              size="sm"
+              onClick={handleExitRoom}
+            >
+              <LogOut className="w-4 h-4" aria-hidden="true" />
+              <span>{isAdmin ? 'End Session' : 'Exit Room'}</span>
+            </Button>
+          </div>
+        </header>
+      )}
+
+      {!isBrowserFocus && roomJoined && (
+        <RoomStatusBar
+          roomViewMode={roomViewMode}
+          onChangeRoomViewMode={setRoomViewMode}
+          statusCounts={roomStatusCounts}
+          locationSharingEnabled={locationSharingEnabled}
+          locationPermissionState={locationPermissionState}
+          locationError={locationError}
+          onToggleLocationSharing={handleToggleLocationSharing}
+          onOpenParticipantsList={() => setActiveTab('members')}
+        />
+      )}
+
+      {/* Main Content */}
+      <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
+        {/* Left: Watch View (Video / Shared Browser / YouTube) OR Dedicated Live Map View */}
+        <div
+          className={
+            isBrowserFocus
+              ? 'flex-1 min-h-0 p-0 flex flex-col overflow-hidden'
+              : roomViewMode === 'map'
+                ? 'flex-1 min-h-[420px] p-0 flex flex-col overflow-hidden'
+                : 'flex-1 min-h-0 p-4 sm:p-6 flex flex-col gap-5 overflow-y-auto'
+          }
+        >
+          {roomViewMode === 'map' && !isBrowserFocus ? (
+            <LiveRoomMap
+              roomCode={roomCode}
+              locations={Object.values(viewerLocations)}
+              members={roomMembers}
+              currentUsername={username}
+              selectedUsername={selectedParticipantUsername}
+              focusUsername={mapFocusUsername}
+              focusNonce={mapFocusNonce}
+              locationSharingEnabled={locationSharingEnabled}
+              isRequestingLocation={locationPermissionState === 'requesting'}
+              onSelectParticipant={(uname) => setSelectedParticipantUsername(uname)}
+              onToggleLocationSharing={handleToggleLocationSharing}
+              onOpenMembersSidebar={() => setActiveTab('members')}
+            />
+          ) : (
+            <>
+              {!isBrowserFocus && (
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <SegmentedControl
+                    label="Room workspace mode"
+                    size="md"
+                    value={workspaceMode}
+                    onChange={(next) => {
+                      if (next === 'video' || next === 'browser' || next === 'youtube') {
+                        setWorkspaceMode(next);
+                      }
+                    }}
+                  >
+                    <SegmentedControlItem
+                      value="video"
+                      label="Watch Video"
+                      icon={<Tv className="w-4 h-4" aria-hidden="true" />}
+                    />
+                    <SegmentedControlItem
+                      value="browser"
+                      label="Shared Browser"
+                      icon={<Globe className="w-4 h-4" aria-hidden="true" />}
+                    />
+                    <SegmentedControlItem
+                      value="youtube"
+                      label="YouTube"
+                      icon={<YouTubeIcon className="w-4 h-4" />}
+                    />
+                  </SegmentedControl>
+                </div>
+              )}
+
+              <div className={workspaceMode !== 'video' ? 'mb-media-stage flex-1 flex flex-col min-h-0' : undefined}>
+                {workspaceMode === 'video' ? (
+                  renderVideoArea()
+                ) : roomJoined ? (
+                  <SharedBrowser
+                    key={workspaceMode === 'youtube' ? 'youtube-workspace' : 'shared-browser-workspace'}
+                    roomCode={roomCode}
+                    username={username}
+                    hostUsername={room?.creator?.username || ''}
+                    participants={participants}
+                    hasRoomFullAccess={hasRoomFullAccess}
+                    sessionScope={workspaceMode === 'youtube' ? 'youtube' : 'shared'}
+                    onCloseSession={
+                      workspaceMode === 'youtube' ? () => setWorkspaceMode('browser') : undefined
+                    }
+                    focusMode={browserFocusMode}
+                    onToggleFocusMode={handleToggleBrowserFullscreen}
+                  />
+                ) : null}
+              </div>
+            </>
+          )}
+        </div>
+
+        {/* Right: Tabbed Sidebar backed by Astryx TabList */}
+        {!isBrowserFocus && (
+          <aside className="w-full lg:w-96 bg-[var(--mb-bg-sidebar)] border-t lg:border-t-0 lg:border-l border-[var(--mb-border-subtle)] flex flex-col h-[500px] lg:h-full">
+            <div className="px-2 pt-1.5 bg-[var(--mb-bg-nav)] border-b border-[var(--mb-border-subtle)]">
+              <TabList
+                aria-label="Room sidebar panels"
+                role="tablist"
+                layout="fill"
+                value={activeTab}
+                onChange={(next) => {
+                  if (next === 'chat' || next === 'members' || next === 'analytics') {
+                    setActiveTab(next);
+                  }
+                }}
+              >
+                <Tab
+                  value="chat"
+                  label="Chat"
+                  icon={<MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />}
+                />
+                <Tab
+                  value="members"
+                  label={`Members (${roomStatusCounts.presentInRoom || roomMembers.length || participants.length})`}
+                  icon={<Users className="w-3.5 h-3.5" aria-hidden="true" />}
+                />
+                <Tab
+                  value="analytics"
+                  label="Stats"
+                  icon={<BarChart2 className="w-3.5 h-3.5" aria-hidden="true" />}
+                />
+              </TabList>
+            </div>
+
+            {permissionNotice && (
+              <div className="p-2.5 border-b border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)]">
+                <AlertBanner
+                  tone={permissionNotice.tone}
+                  message={permissionNotice.message}
+                  onDismiss={() => setPermissionNotice(null)}
+                />
+              </div>
+            )}
+
+            <div className="flex-1 flex flex-col overflow-hidden relative">
+              <AnimatePresence mode="wait">
+                {activeTab === 'chat' && (
+                  <motion.div
+                    key="chat"
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    className="flex-1 flex flex-col overflow-hidden"
+                  >
+                    <div className="flex-1 overflow-y-auto p-4 space-y-4">
+                      {chatMessages.map((msg, idx) => {
+                        const isSystem = msg.type === 'JOIN' || msg.type === 'LEAVE';
+                        const isSelf = msg.sender === username;
+                        if (isSystem) {
+                          return (
+                            <div key={msg.id || idx} className="text-center">
+                              <span className="text-xs font-medium bg-[var(--mb-bg-surface)] border border-[var(--mb-border-subtle)] px-3 py-1 rounded-full text-[var(--mb-text-muted)] font-mono">
+                                {msg.content}
+                              </span>
+                            </div>
+                          );
+                        }
+                        return (
+                          <div
+                            key={msg.id || idx}
+                            className={`flex flex-col ${isSelf ? 'items-end' : 'items-start'}`}
+                          >
+                            <span className="text-xs text-[var(--mb-text-muted)] font-semibold mb-1 px-1">
+                              {msg.sender}
+                            </span>
+                            <div
+                              className={`p-3 rounded-2xl max-w-[85%] text-sm leading-relaxed ${
+                                isSelf
+                                  ? 'bg-[var(--mb-accent-control)] text-white rounded-tr-none'
+                                  : 'bg-[var(--mb-bg-surface)] border border-[var(--mb-border-subtle)] text-[var(--mb-text-primary)] rounded-tl-none'
+                              }`}
+                            >
+                              {msg.type === 'IMAGE' ? (
+                                <img
+                                  src={msg.content}
+                                  alt={`Image shared by ${msg.sender}`}
+                                  className="rounded-lg max-h-48 object-cover border border-black/20"
+                                />
+                              ) : (
+                                <p className="whitespace-pre-wrap break-words">{msg.content}</p>
+                              )}
+                            </div>
+                            <span className="text-xs text-[var(--mb-text-placeholder)] mt-1 px-1 font-mono tabular-nums">
+                              {new Date(msg.timestamp).toLocaleTimeString([], {
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })}
+                            </span>
+                          </div>
+                        );
+                      })}
+                      <div ref={chatBottomRef} />
+                    </div>
+
+                    {Object.entries(typingUsers).some(([, typing]) => typing) && (
+                      <div className="px-4 py-1.5 text-xs text-[var(--mb-text-muted)] italic bg-[var(--mb-bg-nav)] flex items-center gap-1.5">
+                        <span className="w-1.5 h-1.5 rounded-full bg-[var(--mb-focus-ring)]" aria-hidden="true" />
+                        {Object.entries(typingUsers)
+                          .filter(([, t]) => t)
+                          .map(([u]) => u)
+                          .join(', ')}{' '}
+                        is typing...
+                      </div>
+                    )}
+
+                    <form
+                      onSubmit={handleSendChat}
+                      className="p-3 bg-[var(--mb-bg-nav)] border-t border-[var(--mb-border-subtle)] flex flex-col gap-2 relative"
+                    >
+                      {isEmojiOpen && (
+                        <div className="absolute bottom-16 left-3 bg-[var(--mb-bg-surface)] border border-[var(--mb-border-default)] p-2.5 rounded-xl shadow-xl z-50 flex flex-wrap gap-1.5 max-w-[260px]">
+                          {emojis.map((emoji) => (
+                            <button
+                              key={emoji}
+                              type="button"
+                              onClick={() => handleEmojiClick(emoji)}
+                              className="w-8 h-8 inline-flex items-center justify-center rounded-lg hover:bg-[var(--mb-bg-elevated)] text-lg transition-colors"
+                              aria-label={`Insert emoji ${emoji}`}
+                            >
+                              {emoji}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      <div className="flex items-center gap-1.5">
+                        <IconButton
+                          icon={<Image className="w-4 h-4" aria-hidden="true" />}
+                          label="Upload image to chat"
+                          tooltip="Upload Image"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => fileInputRef.current?.click()}
+                        />
+                        <input
+                          type="file"
+                          ref={fileInputRef}
+                          onChange={handleImageUpload}
+                          accept="image/*"
+                          className="hidden"
+                        />
+                        <IconButton
+                          icon={<Smile className="w-4 h-4" aria-hidden="true" />}
+                          label="Toggle emoji picker"
+                          tooltip="Add Emoji"
+                          variant="ghost"
+                          size="sm"
+                          aria-expanded={isEmojiOpen}
+                          onClick={() => setIsEmojiOpen(!isEmojiOpen)}
+                        />
+                        <input
+                          type="text"
+                          value={chatInput}
+                          onChange={handleChatInputChange}
+                          aria-label="Chat message"
+                          placeholder="Type a message..."
+                          className="flex-1 min-h-[38px] px-3.5 py-2 bg-[var(--mb-bg-input)] border border-[var(--mb-border-default)] focus:border-[var(--mb-focus-ring)] rounded-xl text-sm text-[var(--mb-text-primary)] placeholder-[var(--mb-text-placeholder)] transition-colors"
+                        />
+                        <IconButton
+                          type="submit"
+                          icon={<Send className="w-4 h-4" aria-hidden="true" />}
+                          label="Send message"
+                          variant="primary"
+                          size="sm"
+                          isDisabled={!chatInput.trim()}
+                        />
+                      </div>
+                    </form>
+                  </motion.div>
+                )}
+
+                {activeTab === 'members' && (
+                  <motion.div
+                    key="members"
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    className="flex-1 overflow-y-auto p-4 space-y-3"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <h3 className="text-sm font-bold text-[var(--mb-text-primary)] flex items-center gap-2">
+                          <Users className="w-4 h-4 text-[var(--mb-accent-secondary)]" aria-hidden="true" />
+                          Room Members
+                        </h3>
+                        <p className="text-xs text-[var(--mb-text-muted)]">
+                          {isAdmin || isAppAdmin
+                            ? 'Grant or revoke Full Access for this room.'
+                            : 'View everyone in this room and their controls.'}
+                        </p>
+                      </div>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() =>
+                          api
+                            .getRoomMembers(roomCode)
+                            .then((res) => applyRoomSnapshot(res))
+                            .catch(() => {})
+                        }
+                        aria-label="Refresh room members"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                      </Button>
+                    </div>
+
+                    <div className="space-y-2.5">
+                      {(roomMembers.length > 0
+                        ? roomMembers
+                        : participants.map((p) => ({
+                            username: p,
+                            fullName: p,
+                            accountRole: 'ROLE_USER',
+                            accountTypeLabel: p === room?.creator?.username ? ('Admin' as const) : ('Viewer' as const),
+                            isCreator: p === room?.creator?.username,
+                            online: true,
+                            locationSharingEnabled: false,
+                            approximateLocation: null,
+                            permissionLevel: p === room?.creator?.username ? ('OWNER' as const) : ('STANDARD' as const),
+                            permissionLabel:
+                              p === room?.creator?.username
+                                ? 'Authorized Administrative Access'
+                                : 'Standard Room Access',
+                            hasFullAccess: p === room?.creator?.username,
+                            canManageParticipants: p === room?.creator?.username,
+                          }))
+                      ).map((member) => {
+                        const isSelected = selectedParticipantUsername === member.username;
+                        const roleBadge = formatRoomRoleBadge(member);
+                        const hasSharedLoc = Boolean(member.locationSharingEnabled && member.approximateLocation);
+                        return (
+                          <div
+                            key={member.username}
+                            role="button"
+                            tabIndex={0}
+                            onClick={() => setSelectedParticipantUsername(member.username)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                setSelectedParticipantUsername(member.username);
+                              }
+                            }}
+                            aria-pressed={isSelected}
+                            className={`rounded-2xl border p-3.5 space-y-2.5 cursor-pointer transition-colors ${
+                              isSelected
+                                ? 'border-[var(--mb-accent-primary)] bg-[var(--mb-brand-soft)]'
+                                : 'border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] hover:border-[var(--mb-border-strong)]'
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <UserAvatar
+                                  username={getParticipantDisplayName(member)}
+                                  isHost={member.isCreator || member.accountTypeLabel === 'Admin'}
+                                  size="md"
+                                />
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span className="text-sm font-semibold text-[var(--mb-text-primary)] truncate">
+                                      {getParticipantDisplayName(member)}
+                                    </span>
+                                    <StatusBadge
+                                      tone={
+                                        roleBadge === 'Owner'
+                                          ? 'brand'
+                                          : roleBadge === 'Admin'
+                                            ? 'info'
+                                            : 'neutral'
+                                      }
+                                    >
+                                      {roleBadge}
+                                    </StatusBadge>
+                                  </div>
+                                  <div className="flex items-center gap-2.5 mt-1 text-[11px] text-[var(--mb-text-muted)]">
+                                    <span className="inline-flex items-center gap-1">
+                                      <span
+                                        className={`h-1.5 w-1.5 rounded-full ${
+                                          member.online ? 'bg-emerald-400' : 'bg-slate-500'
+                                        }`}
+                                        aria-hidden="true"
+                                      />
+                                      {member.online ? 'Online' : 'Offline'}
+                                    </span>
+                                    <span className="inline-flex items-center gap-1">
+                                      {member.locationSharingEnabled ? (
+                                        <MapPin className="w-3 h-3 text-emerald-400" aria-hidden="true" />
+                                      ) : (
+                                        <MapPinOff className="w-3 h-3 text-[#71717A]" aria-hidden="true" />
+                                      )}
+                                      {member.locationSharingEnabled ? 'Location ON' : 'Location OFF'}
+                                    </span>
+                                  </div>
+                                </div>
+                              </div>
+                              <ChevronRight className="w-4 h-4 text-[#71717A] shrink-0 mt-1" aria-hidden="true" />
+                            </div>
+
+                            <div className="flex items-center justify-between gap-2 flex-wrap pt-1.5 border-t border-white/[0.06]">
+                              <StatusBadge
+                                tone={
+                                  member.isCreator
+                                    ? 'brand'
+                                    : member.hasFullAccess
+                                    ? 'info'
+                                    : 'neutral'
+                                }
+                              >
+                                {member.permissionLabel}
+                              </StatusBadge>
+
+                              {hasSharedLoc && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleLocateParticipantOnMap(member.username);
+                                  }}
+                                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-300 hover:text-rose-200 px-2 py-1 rounded-lg bg-rose-500/10 border border-rose-500/25"
+                                >
+                                  <MapPin className="w-3 h-3" aria-hidden="true" />
+                                  Show on Map
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </motion.div>
+                )}
+
+                {activeTab === 'analytics' && (
+                  <motion.div
+                    key="analytics"
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    className="flex-1 overflow-y-auto p-5 space-y-5"
+                  >
+                    <h3 className="text-sm font-bold text-[var(--mb-text-primary)] flex items-center gap-2">
+                      <BarChart2 className="w-5 h-5 text-amber-500" aria-hidden="true" />
+                      Real-time Metrics
+                    </h3>
+                    <div className="grid grid-cols-2 gap-3 tabular-nums">
+                      {[
+                        { label: 'Active Viewers', value: analytics.activeViewers, color: 'text-[var(--mb-text-primary)]' },
+                        { label: 'Peak Viewers', value: analytics.peakUsers, color: 'text-[var(--mb-text-primary)]' },
+                        {
+                          label: 'Avg Latency',
+                          value: `${analytics.averageLatency.toFixed(1)} ms`,
+                          color: 'text-[var(--mb-accent-control)]',
+                        },
+                        {
+                          label: 'Playback Status',
+                          value: analytics.playbackStatus,
+                          color: 'text-emerald-500',
+                        },
+                      ].map(({ label, value, color }) => (
+                        <div
+                          key={label}
+                          className="p-4 bg-[var(--mb-bg-surface)] border border-[var(--mb-border-subtle)] rounded-xl"
+                        >
+                          <span className="text-xs font-medium text-[var(--mb-text-muted)] block">{label}</span>
+                          <span className={`text-lg font-bold mt-1 block truncate ${color}`}>
+                            {value}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="p-4 bg-[var(--mb-bg-surface)] border border-[var(--mb-border-subtle)] rounded-xl space-y-3">
+                      <h4 className="text-xs font-bold text-[var(--mb-text-primary)] flex items-center gap-2">
+                        <Users className="w-4 h-4 text-[var(--mb-accent-control)]" aria-hidden="true" />
+                        Audience Roster ({participants.length})
+                      </h4>
+                      <div className="space-y-2 max-h-52 overflow-y-auto">
+                        {participants.map((member) => {
+                          const isRoomHost = member === room?.creator?.username;
+                          return (
+                            <div
+                              key={member}
+                              className="flex justify-between items-center p-2 hover:bg-[var(--mb-bg-elevated)] rounded-lg transition-colors gap-2"
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <UserAvatar username={member} isHost={isRoomHost} size="sm" />
+                                <span className="text-xs text-[var(--mb-text-primary)] font-semibold truncate">
+                                  {member}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-2 shrink-0">
+                                {isRoomHost ? (
+                                  <StatusBadge tone="brand">Creator / Host</StatusBadge>
+                                ) : (
+                                  canManageRoomPermissions && (
+                                    <Button
+                                      type="button"
+                                      variant="secondary"
+                                      size="sm"
+                                      onClick={() => setSelectedParticipantUsername(member)}
+                                      className="!min-h-[30px] !px-2.5 !py-1 !text-xs"
+                                    >
+                                      Manage
+                                    </Button>
+                                  )
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+          </aside>
+        )}
+      </div>
+
+      {/* Native Accessible Select Video Modal */}
+      <Dialog
+        open={showVideoModal}
+        onClose={() => {
+          if (!isProcessingHostFile) setShowVideoModal(false);
+        }}
+        title={
+          videoModalView === 'options'
+            ? 'Choose Video Source'
+            : videoModalView === 'google-drive'
+              ? 'Google Drive Video Browser'
+              : 'Dashboard Library'
+        }
+        subtitle={
+          videoModalView === 'options'
+            ? 'Select where you want to stream or sync your movie from.'
+            : videoModalView === 'google-drive'
+              ? 'Browse your connected Google Drive or open a publicly shared Drive folder.'
+              : 'Pick a movie uploaded to Movbee or imported from Google Drive.'
+        }
+        maxWidthClass={videoModalView === 'google-drive' ? 'max-w-3xl' : 'max-w-2xl'}
+        footer={
+          <div className="w-full flex items-center justify-between gap-3">
+            <span className="text-xs text-[#94a3b8] font-mono">
+              {isProcessingHostFile ? 'Processing local movie file...' : 'Movbee Media Hub'}
+            </span>
+            <div className="flex items-center gap-2">
+              {(videoModalView === 'library' || videoModalView === 'google-drive') && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setVideoModalView('options')}
+                  disabled={isProcessingHostFile}
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                  Back to Sources
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => setShowVideoModal(false)}
+                disabled={isProcessingHostFile}
+              >
+                Close
+              </Button>
+            </div>
+          </div>
+        }
+      >
+        {videoModalView === 'options' ? (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 py-2">
+            <button
+              type="button"
+              onClick={() => setVideoModalView('google-drive')}
+              className="text-left group rounded-2xl p-5 flex flex-col justify-between bg-[#161b29] border border-[#263044] hover:border-[#8B5CF6] transition-colors"
+            >
+              <div className="space-y-3">
+                <div className="w-11 h-11 rounded-xl flex items-center justify-center bg-[#8B5CF6]/15 border border-[#8B5CF6]/30">
+                  <HardDrive className="w-5 h-5 text-[#A78BFA]" aria-hidden="true" />
+                </div>
+                <div>
+                  <h4 className="text-sm font-bold text-[#f8fafc] group-hover:text-[#C4B5FD] transition-colors">
+                    Google Drive
+                  </h4>
+                  <p className="text-xs text-[#94a3b8] mt-1.5 leading-relaxed">
+                    Browse private Drive folders via Google sign-in or paste a public folder URL to stream.
+                  </p>
+                </div>
+              </div>
+              <span className="mt-6 w-full min-h-[40px] px-4 rounded-xl text-xs font-semibold text-white bg-[#8B5CF6] group-hover:bg-[#7C3AED] inline-flex items-center justify-center transition-colors">
+                Open Google Drive
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setVideoModalView('library')}
+              className="text-left group rounded-2xl p-5 flex flex-col justify-between bg-[#161b29] border border-[#263044] hover:border-[#60a5fa] transition-colors"
+            >
+              <div className="space-y-3">
+                <div className="w-11 h-11 rounded-xl flex items-center justify-center bg-[#2563eb]/15 border border-[#2563eb]/30">
+                  <Clapperboard className="w-5 h-5 text-[#60a5fa]" aria-hidden="true" />
+                </div>
+                <div>
+                  <h4 className="text-sm font-bold text-[#f8fafc] group-hover:text-[#93c5fd] transition-colors">
+                    Dashboard Library
+                  </h4>
+                  <p className="text-xs text-[#94a3b8] mt-1.5 leading-relaxed">
+                    Select a movie already uploaded to Movbee or imported from Google Drive.
+                  </p>
+                </div>
+              </div>
+              <span className="mt-6 w-full min-h-[40px] px-4 rounded-xl text-xs font-semibold text-white bg-[#2563eb] group-hover:bg-[#1d4ed8] inline-flex items-center justify-center transition-colors">
+                Open Dashboard Library
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => hostLocalFileInputRef.current?.click()}
+              className="text-left group rounded-2xl p-5 flex flex-col justify-between bg-[#161b29] border border-[#263044] hover:border-[#e11d48] transition-colors"
+            >
+              <div className="space-y-3">
+                <div className="w-11 h-11 rounded-xl flex items-center justify-center bg-[#e11d48]/15 border border-[#e11d48]/30">
+                  <Monitor className="w-5 h-5 text-[#e11d48]" aria-hidden="true" />
+                </div>
+                <div>
+                  <h4 className="text-sm font-bold text-[#f8fafc] group-hover:text-rose-300 transition-colors">
+                    Browse Local Folder
+                  </h4>
+                  <p className="text-xs text-[#94a3b8] mt-1.5 leading-relaxed">
+                    Select a movie stored on this computer to verify and sync directly with viewers.
+                  </p>
+                </div>
+              </div>
+              <span className="mt-6 w-full min-h-[40px] px-4 rounded-xl text-xs font-semibold text-white bg-[#e11d48] group-hover:bg-[#be123c] inline-flex items-center justify-center transition-colors">
+                Browse Local Folder
+              </span>
+            </button>
+
+            <input
+              type="file"
+              ref={hostLocalFileInputRef}
+              onChange={handleHostLocalFileSelect}
+              accept="video/mp4,video/x-matroska,.mkv,video/avi,.avi,video/quicktime,video/webm,.mp4,.mkv,.avi,.mov,.webm"
+              className="hidden"
+            />
+          </div>
+        ) : videoModalView === 'google-drive' ? (
+          <GoogleDriveBrowser
+            onSelectVideo={handleSelectGoogleDriveVideo}
+            selectingFileId={selectingDriveFileId}
+            redirectAfterConnect={`/room/${roomCode}`}
+          />
+        ) : (
+          <div className="space-y-2.5 max-h-[52vh] overflow-y-auto pr-1">
+            {videoLibrary.length === 0 ? (
+              <EmptyState
+                icon={<Film className="w-5 h-5" aria-hidden="true" />}
+                title="Video library is empty"
+                description="Upload videos or import a Google Drive folder from the Dashboard."
+              />
+            ) : (
+              videoLibrary.map((vid) => (
+                <button
+                  key={vid.id}
+                  type="button"
+                  onClick={() => handleSelectVideo(vid.id)}
+                  className="w-full text-left p-3.5 bg-[#161b29] border border-[#263044] hover:border-[#60a5fa] hover:bg-[#1b2234] rounded-xl flex justify-between items-center gap-4 transition-colors"
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h4 className="text-sm font-bold text-[#f8fafc] truncate">{vid.title}</h4>
+                      {vid.source === 'drive' && (
+                        <StatusBadge tone="info">Google Drive</StatusBadge>
+                      )}
+                    </div>
+                    {vid.description && (
+                      <p className="text-xs text-[#94a3b8] mt-1 line-clamp-1">{vid.description}</p>
+                    )}
+                    {vid.checksum && (
+                      <p className="text-xs text-[#64748b] mt-1 font-mono tabular-nums">
+                        SHA-256: {vid.checksum.slice(0, 16)}...
+                      </p>
+                    )}
+                  </div>
+                  <span className="text-xs font-mono text-[#cbd5e1] shrink-0 tabular-nums">
+                    {vid.size > 0
+                      ? formatBytes(vid.size)
+                      : vid.source === 'drive'
+                        ? 'Cloud'
+                        : `${vid.duration}s`}
+                  </span>
+                </button>
+              ))
+            )}
+          </div>
+        )}
+      </Dialog>
+
+      {/* Native Accessible Room Password Protection Modal */}
+      {isAdmin && (
+        <Dialog
+          open={showPasswordModal}
+          onClose={() => {
+            if (!isUpdatingPassword) {
+              setManagePasswordInput('');
+              setManagePasswordStatus(null);
+              setShowPasswordModal(false);
+            }
+          }}
+          title="Room Password Protection"
+          subtitle={
+            room?.isPasswordProtected
+              ? 'Password is currently active. Only you (creator) bypass it.'
+              : 'Open room — set a password to require verification from other users.'
+          }
+          maxWidthClass="max-w-md"
+        >
+          <div className="space-y-4">
+            {managePasswordStatus && (
+              <AlertBanner
+                tone={managePasswordStatus.ok ? 'success' : 'error'}
+                message={managePasswordStatus.message}
+              />
+            )}
+
+            <form onSubmit={handleSaveRoomPassword} className="space-y-4">
+              <InputField
+                label={room?.isPasswordProtected ? 'New room password' : 'Room password'}
+                type="password"
+                value={managePasswordInput}
+                onChange={(e) => setManagePasswordInput(e.target.value)}
+                placeholder={
+                  room?.isPasswordProtected
+                    ? 'Enter new password to replace'
+                    : 'Enter new room password'
+                }
+                autoComplete="new-password"
+                leadingIcon={<Lock className="w-4 h-4" aria-hidden="true" />}
+                disabled={isUpdatingPassword}
+              />
+              <div className="flex flex-wrap items-center gap-2.5">
+                {room?.isPasswordProtected && (
+                  <Button
+                    type="button"
+                    variant="danger"
+                    onClick={handleRemoveRoomPassword}
+                    disabled={isUpdatingPassword}
+                  >
+                    Remove Password
+                  </Button>
+                )}
+                <Button
+                  type="submit"
+                  variant="primary"
+                  fullWidth
+                  loading={isUpdatingPassword}
+                  disabled={isUpdatingPassword}
+                >
+                  {isUpdatingPassword
+                    ? 'Saving...'
+                    : room?.isPasswordProtected
+                      ? 'Reset Password'
+                      : 'Set Password'}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </Dialog>
+      )}
+
+      {/* Grant Full Access Confirmation Dialog */}
+      <Dialog
+        open={Boolean(grantDialogMember)}
+        onClose={() => {
+          if (!updatingPermissionUser) setGrantDialogMember(null);
+        }}
+        title={`Grant Full Access to ${grantDialogMember?.username || ''}`}
+        subtitle="Full Access applies only inside this room and never grants site-wide Admin rights."
+        maxWidthClass="max-w-md"
+        footer={
+          <>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => setGrantDialogMember(null)}
+              disabled={Boolean(updatingPermissionUser)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              loading={Boolean(updatingPermissionUser)}
+              onClick={handleConfirmGrantFullAccess}
+            >
+              Confirm Grant Full Access
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <div className="rounded-xl border border-white/[0.08] bg-[#11141B] p-4 space-y-2">
+            <p className="text-xs font-semibold text-white">Permissions granted in this room:</p>
+            <ul className="space-y-1.5 text-xs text-[#A1A1AA] list-disc list-inside">
+              {ROOM_FULL_ACCESS_CAPABILITIES_COPY.map((cap) => (
+                <li key={cap}>{cap}</li>
+              ))}
+            </ul>
+          </div>
+
+          <label className="flex items-start gap-2.5 rounded-xl border border-white/[0.08] bg-[#11141B] p-3 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={grantAllowParticipants}
+              onChange={(e) => setGrantAllowParticipants(e.target.checked)}
+              className="mt-0.5 rounded border-white/20 bg-[#181B24] accent-[#E11D48]"
+            />
+            <span className="text-xs text-[#E4E4E7]">
+              Also allow {grantDialogMember?.username || 'this member'} to remove participants from
+              this room
+            </span>
+          </label>
+        </div>
+      </Dialog>
+
+      {/* Participant Details Slider */}
+      <ParticipantDetailsSlider
+        member={selectedParticipantMember}
+        currentUsername={username}
+        canManageRoomPermissions={canManageRoomPermissions}
+        isUpdatingPermission={
+          Boolean(
+            selectedParticipantMember &&
+              updatingPermissionUser === selectedParticipantMember.username
+          )
+        }
+        isRemovingMember={
+          Boolean(
+            selectedParticipantMember &&
+              removingMemberUsername === selectedParticipantMember.username
+          )
+        }
+        onClose={() => setSelectedParticipantUsername(null)}
+        onLocateOnMap={handleLocateParticipantOnMap}
+        onGrantFullAccess={(m) => {
+          setGrantAllowParticipants(false);
+          setGrantDialogMember(m);
+        }}
+        onRevokeFullAccess={(m) => handleRevokeFullAccess(m.username)}
+        onConfirmRemoveMember={handleConfirmRemoveMember}
+      />
+
+      {/* Native Confirm End Session Modal */}
+      <ConfirmDialog
+        open={showEndSessionConfirm}
+        onCancel={() => {
+          if (!endingSession) setShowEndSessionConfirm(false);
+        }}
+        onConfirm={handleConfirmEndSession}
+        title="End watchroom session?"
+        description="Ending this session will close the watchroom for all active participants."
+        confirmLabel="End Session"
+        cancelLabel="Stay in Room"
+        destructive
+        busy={endingSession}
+      />
+    </div>
+  );
+};

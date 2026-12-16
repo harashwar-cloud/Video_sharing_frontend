@@ -1,0 +1,300 @@
+export type AccountTypeOption = 'VIEWER' | 'ADMIN';
+export type AdminRequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
+
+export interface RegistrationFormInput {
+  fullName?: string;
+  username: string;
+  email: string;
+  password: string;
+  confirmPassword: string;
+  accountType?: AccountTypeOption;
+}
+
+export interface AuthTokenResponse {
+  token: string;
+  tokenType: string;
+  username: string;
+  fullName?: string;
+  role: string;
+  requestedAccountType?: AccountTypeOption;
+  adminRequestStatus?: AdminRequestStatus | null;
+  isNewUser?: boolean;
+}
+
+export interface GoogleAccountLinkChallenge {
+  requiresAccountLink: true;
+  linkToken: string;
+  email: string;
+  username: string;
+  requestedAccountType?: AccountTypeOption;
+  message: string;
+}
+
+export type GoogleAuthResponse = AuthTokenResponse | GoogleAccountLinkChallenge;
+
+const USERNAME_RE = /^[A-Za-z0-9_.-]{3,32}$/;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const PIN_RE = /^\d{6}$/;
+
+export function normalizeEmailInput(email: string): string {
+  return (email || '').trim().toLowerCase();
+}
+
+export function validateRegistrationInput(input: RegistrationFormInput): string | null {
+  if (input.fullName !== undefined) {
+    const cleanName = (input.fullName || '').trim();
+    if (cleanName.length < 2 || cleanName.length > 80) {
+      return 'Please enter your full name (2 to 80 characters).';
+    }
+  }
+  const username = (input.username || '').trim();
+  const email = normalizeEmailInput(input.email);
+  const password = input.password || '';
+  const confirmPassword = input.confirmPassword || '';
+
+  if (!USERNAME_RE.test(username)) {
+    return "Username must be 3-32 characters using letters, numbers, '_', '.', or '-'.";
+  }
+  if (!email || email.length > 254 || !EMAIL_RE.test(email) || email.includes('..')) {
+    return 'Please enter a valid email address.';
+  }
+  if (password.length < 8 || password.length > 128) {
+    return 'Password must be between 8 and 128 characters.';
+  }
+  if (!/[A-Z]/.test(password) || !/[a-z]/.test(password) || !/\d/.test(password)) {
+    return 'Password must include uppercase, lowercase, and at least one number.';
+  }
+  if (password !== confirmPassword) {
+    return 'Passwords do not match.';
+  }
+  if (input.accountType !== undefined) {
+    const accountTypeErr = validateAccountTypeInput(input.accountType);
+    if (accountTypeErr) {
+      return accountTypeErr;
+    }
+  }
+  return null;
+}
+
+export function validateAccountTypeInput(accountType: string): string | null {
+  const norm = (accountType || '').trim().toUpperCase();
+  if (norm !== 'VIEWER' && norm !== 'ADMIN') {
+    return 'Please choose a valid account type (Viewer or Admin).';
+  }
+  return null;
+}
+
+export function sanitizePinInput(raw: string): string {
+  return (raw || '').replace(/\D+/g, '').slice(0, 6);
+}
+
+export function validatePinInput(pin: string): string | null {
+  if (!PIN_RE.test((pin || '').trim())) {
+    return 'Please enter the 6-digit verification PIN.';
+  }
+  return null;
+}
+
+export function validateEmailInput(email: string): string | null {
+  const norm = normalizeEmailInput(email);
+  if (!norm || norm.length > 254 || !EMAIL_RE.test(norm) || norm.includes('..')) {
+    return 'Please enter a valid email address.';
+  }
+  return null;
+}
+
+export function isGoogleLinkChallenge(res: GoogleAuthResponse): res is GoogleAccountLinkChallenge {
+  return Boolean((res as GoogleAccountLinkChallenge).requiresAccountLink && (res as GoogleAccountLinkChallenge).linkToken);
+}
+
+export type LoginRoleOption = 'ROLE_VIEWER' | 'ROLE_ADMIN';
+
+export const ROOM_FULL_ACCESS_CAPABILITIES_COPY: readonly string[] = [
+  'Control video playback (play, pause, seek)',
+  'Change and manage the room video queue',
+  'Use shared browser navigation controls',
+  'Send chat messages and access room controls',
+];
+
+export interface UserProfileResponse {
+  id: string;
+  username: string;
+  fullName?: string;
+  role: string;
+  active: boolean;
+  email?: string;
+  displayName?: string;
+  emailVerified?: boolean;
+  authProvider?: string;
+  googleLinked?: boolean;
+  authorizedBy?: string;
+  createdAt?: string;
+  requestedAccountType?: AccountTypeOption;
+  adminRequestStatus?: AdminRequestStatus | null;
+  adminRequestedAt?: string | null;
+  adminRequestReviewedAt?: string | null;
+  adminRequestReviewedBy?: string | null;
+}
+
+export interface AdminAuthorizationItem {
+  id: string;
+  email: string;
+  status: 'PENDING' | 'ACCEPTED' | 'REVOKED' | 'EXPIRED';
+  invitedById?: string | null;
+  invitedByUsername: string;
+  createdAt?: string | null;
+  expiresAt?: string | null;
+  acceptedAt?: string | null;
+  acceptedUsername?: string | null;
+  revokedAt?: string | null;
+  revokedByUsername?: string | null;
+}
+
+export interface ApproximateLocation {
+  latitude: number;
+  longitude: number;
+  approximateRegion?: string | null;
+  lastUpdated?: string | null;
+}
+
+export interface RoomParticipantLocation {
+  username: string;
+  userId?: string;
+  fullName?: string | null;
+  roomCode: string;
+  accountTypeLabel?: 'Admin' | 'Viewer' | string;
+  isCreator?: boolean;
+  permissionLevel?: 'OWNER' | 'FULL_ACCESS' | 'STANDARD';
+  online: boolean;
+  connectionStatus?: 'ACTIVE' | 'OFFLINE';
+  latitude: number;
+  longitude: number;
+  approximateRegion?: string | null;
+  lastUpdated?: string | null;
+  enabled: boolean;
+  removed?: boolean;
+}
+
+export interface RoomStatusCounts {
+  activeUsers: number;
+  presentInRoom: number;
+  sharingLocation: number;
+}
+
+export interface RoomSnapshotPayload {
+  roomCode: string;
+  roomName?: string | null;
+  fullAccessCapabilities: string[];
+  members: RoomMemberItem[];
+  locations: RoomParticipantLocation[];
+  statusCounts: RoomStatusCounts;
+}
+
+export interface RoomSnapshotEvent {
+  type:
+    | 'ROOM_MEMBER_JOINED'
+    | 'ROOM_MEMBER_LEFT'
+    | 'ROOM_MEMBER_CONNECTED'
+    | 'ROOM_MEMBER_DISCONNECTED'
+    | 'ROOM_MEMBER_REMOVED'
+    | 'ROOM_PERMISSION_UPDATED'
+    | 'ROOM_LOCATION_SHARING_ENABLED'
+    | 'ROOM_LOCATION_SHARING_DISABLED'
+    | 'ROOM_LOCATION_UPDATED'
+    | 'ROOM_ENDED'
+    | string;
+  roomCode: string;
+  actorUsername?: string | null;
+  targetUsername?: string | null;
+  message?: string | null;
+  statusCounts?: RoomStatusCounts;
+  location?: RoomParticipantLocation | null;
+  permissionLevel?: string;
+  hasFullAccess?: boolean;
+  timestamp?: string | null;
+}
+
+export interface RoomMemberItem {
+  username: string;
+  userId?: string;
+  fullName?: string | null;
+  accountRole: string;
+  accountTypeLabel: 'Admin' | 'Viewer';
+  isCreator: boolean;
+  online: boolean;
+  connectionStatus?: 'ACTIVE' | 'OFFLINE';
+  locationSharingEnabled?: boolean;
+  approximateLocation?: ApproximateLocation | null;
+  lastActivityAt?: string | null;
+  permissionLevel: 'OWNER' | 'FULL_ACCESS' | 'STANDARD';
+  permissionLabel: string;
+  hasFullAccess: boolean;
+  canManageParticipants: boolean;
+  grantedBy?: string | null;
+  grantedAt?: string | null;
+}
+
+export interface PermissionAuditEvent {
+  id: string;
+  eventType: string;
+  actorUsername: string;
+  targetUsername?: string | null;
+  targetEmail?: string | null;
+  roomCode?: string | null;
+  permissionLevel?: string | null;
+  summary: string;
+  createdAt?: string | null;
+}
+
+export function isAdminRole(role?: string | null): boolean {
+  return (role || '').trim() === 'ROLE_ADMIN';
+}
+
+export function hasValidAdminLoginRole(selectedRole: LoginRoleOption, serverRole?: string | null): boolean {
+  if (selectedRole === 'ROLE_ADMIN') {
+    return isAdminRole(serverRole);
+  }
+  return Boolean((serverRole || '').trim());
+}
+
+const GOOGLE_CLIENT_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{5,}\.apps\.googleusercontent\.com$/i;
+
+export function isValidGoogleClientIdFormat(clientId?: string | null): boolean {
+  const clean = (clientId || '').trim();
+  if (!clean || /your[-_]?google[-_]?client[-_]?id|placeholder/i.test(clean)) {
+    return false;
+  }
+  return GOOGLE_CLIENT_ID_RE.test(clean);
+}
+
+export function getCurrentBrowserOrigin(): string {
+  if (typeof window === 'undefined' || !window.location) {
+    return '';
+  }
+  return window.location.origin || '';
+}
+
+export function buildGoogleOriginDiagnosticHint(origin: string): string {
+  const safeOrigin = origin || 'the current browser origin';
+  return `Ensure ${safeOrigin} is listed under Authorized JavaScript origins in Google Cloud Console for this OAuth 2.0 Web Client.`;
+}
+
+export function buildVerifyEmailRoute(
+  email: string,
+  redirectTarget: string,
+  accountType?: AccountTypeOption
+): string {
+  const params = new URLSearchParams();
+  const norm = normalizeEmailInput(email);
+  if (norm) {
+    params.set('email', norm);
+  }
+  if (accountType === 'ADMIN') {
+    params.set('accountType', 'ADMIN');
+  }
+  if (redirectTarget && redirectTarget !== '/dashboard') {
+    params.set('redirect', redirectTarget);
+  }
+  const qs = params.toString();
+  return qs ? `/verify-email?${qs}` : '/verify-email';
+}

@@ -1,0 +1,618 @@
+import { normalizeRoomCode, sanitizeRedirectPath } from '../utils/roomAccess.ts';
+import type {
+  AccountTypeOption,
+  AdminAuthorizationItem,
+  AdminRequestStatus,
+  AuthTokenResponse,
+  GoogleAuthResponse,
+  LoginRoleOption,
+  PermissionAuditEvent,
+  RoomMemberItem,
+  RoomParticipantLocation,
+  RoomSnapshotPayload,
+  RoomStatusCounts,
+  UserProfileResponse,
+} from '../utils/authValidation.ts';
+import type {
+  DriveFolderResolveResponse,
+  DriveOAuthStatus,
+  DrivePlaybackSession,
+  DriveVideoItem,
+} from '../utils/googleDriveHelpers.ts';
+
+const API_BASE_URL = `${import.meta.env?.VITE_API_URL || ''}/api`;
+
+export interface RoomCreatorSummary {
+  id: string | number;
+  username: string;
+  role: string;
+}
+
+export interface RoomSummary {
+  id: string;
+  name: string;
+  code: string;
+  currentVideo: any | null;
+  creator: RoomCreatorSummary | null;
+  isPasswordProtected?: boolean;
+  active: boolean;
+  createdAt: string;
+  myRoomPermission?: 'OWNER' | 'FULL_ACCESS' | 'STANDARD';
+  canControlPlayback?: boolean;
+  canManageParticipants?: boolean;
+  fullAccessCapabilities?: string[];
+}
+
+export class ApiError extends Error {
+  status: number;
+  requiresPassword?: boolean;
+  requiresVerification?: boolean;
+  email?: string;
+  retryAfter?: number;
+  detail?: string;
+
+  constructor(
+    message: string,
+    status: number,
+    requiresPassword?: boolean,
+    detail?: string,
+    extra?: { requiresVerification?: boolean; email?: string; retryAfter?: number }
+  ) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.requiresPassword = requiresPassword;
+    this.detail = detail;
+    this.requiresVerification = extra?.requiresVerification;
+    this.email = extra?.email;
+    this.retryAfter = extra?.retryAfter;
+  }
+}
+
+// Retrieve token helper
+export const getToken = () => localStorage.getItem('token');
+export const getUsername = () => localStorage.getItem('username');
+export const getRole = () => localStorage.getItem('role');
+
+// Set auth helper
+export const setAuthData = (token: string, username: string, role: string) => {
+  localStorage.setItem('token', token);
+  localStorage.setItem('username', username);
+  localStorage.setItem('role', role);
+};
+
+// Clear auth helper
+export const clearAuthData = () => {
+  localStorage.removeItem('token');
+  localStorage.removeItem('username');
+  localStorage.removeItem('role');
+};
+
+// Custom fetch client with JWT inclusion
+const request = async (endpoint: string, options: RequestInit = {}) => {
+  const token = getToken();
+  const headers = new Headers(options.headers || {});
+
+  if (token && !headers.has('Authorization')) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+
+  // Set Content-Type only if it's not FormData (which sets its own boundary)
+  if (!(options.body instanceof FormData) && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}${endpoint}`, {
+      credentials: options.credentials ?? 'include',
+      ...options,
+      headers,
+    });
+  } catch (networkErr) {
+    const isDev = Boolean((import.meta.env as { DEV?: boolean } | undefined)?.DEV);
+    if (isDev) {
+      console.warn(
+        `[Movbee API] Network error reaching ${API_BASE_URL}${endpoint}:`,
+        networkErr instanceof Error ? networkErr.message : 'fetch failed'
+      );
+    }
+    throw new ApiError(
+      'Unable to reach the Movbee server. Check your connection and try again.',
+      0
+    );
+  }
+
+  if (!response.ok) {
+    const isDev = Boolean((import.meta.env as { DEV?: boolean } | undefined)?.DEV);
+    let errorMsg = '';
+    let requiresPassword = false;
+    let requiresVerification = false;
+    let email: string | undefined;
+    let retryAfter: number | undefined;
+    let detail: string | undefined;
+
+    const rawText = await response.text().catch(() => '');
+    const trimmedText = rawText.trim();
+    if (trimmedText) {
+      try {
+        const err = JSON.parse(trimmedText);
+        if (err && typeof err === 'object') {
+          errorMsg =
+            (typeof err.message === 'string' && err.message) ||
+            (typeof err.detail === 'string' && err.detail) ||
+            '';
+          requiresPassword = Boolean(err.requiresPassword);
+          requiresVerification = Boolean(err.requiresVerification);
+          email = typeof err.email === 'string' ? err.email : undefined;
+          retryAfter = typeof err.retryAfter === 'number' ? err.retryAfter : undefined;
+          detail = typeof err.detail === 'string' ? err.detail : undefined;
+        }
+      } catch {
+        // Avoid displaying raw HTML proxy/server error documents in UI alerts
+        if (!trimmedText.startsWith('<')) {
+          errorMsg = trimmedText;
+        }
+      }
+    }
+
+    if (!errorMsg) {
+      if (response.status === 404) {
+        errorMsg = 'We could not find what you requested (HTTP 404).';
+      } else if (response.status === 502 || response.status === 503 || response.status === 504) {
+        errorMsg = `Movbee is currently unavailable (HTTP ${response.status}). Please try again in a moment.`;
+      } else if (response.status >= 500) {
+        errorMsg = `Movbee encountered an error (HTTP ${response.status}). Please try again.`;
+      } else {
+        errorMsg = `Request could not be completed (HTTP ${response.status}). Please try again.`;
+      }
+    }
+
+    if (isDev) {
+      console.warn(
+        `[Movbee API] ${options.method || 'GET'} ${API_BASE_URL}${endpoint} -> HTTP ${response.status}: ${errorMsg}`
+      );
+    }
+
+    const isDriveEndpoint = /^\/(?:google-drive|integrations\/google-drive|drive)(?:\/|$)/.test(endpoint);
+    const isDriveAuthRequired = response.headers.get('X-Drive-Auth-Required') === 'true';
+    const lowerErrMsg = errorMsg.toLowerCase();
+    const isMovbeeSessionUnauthorized =
+      !isDriveAuthRequired &&
+      (!isDriveEndpoint ||
+        lowerErrMsg.includes('validate credentials') ||
+        lowerErrMsg.includes('not authenticated') ||
+        lowerErrMsg.includes('authentication token') ||
+        lowerErrMsg.includes('account is inactive') ||
+        lowerErrMsg.includes('session revoked'));
+
+    if (response.status === 401 && !endpoint.startsWith('/auth/') && isMovbeeSessionUnauthorized) {
+      clearAuthData();
+      if (typeof window !== 'undefined' && window.location) {
+        const safeTarget = sanitizeRedirectPath(window.location.pathname, '');
+        window.location.href = safeTarget
+          ? `/login?redirect=${encodeURIComponent(safeTarget)}`
+          : '/login';
+      }
+    }
+
+    throw new ApiError(errorMsg, response.status, requiresPassword, detail, {
+      requiresVerification,
+      email,
+      retryAfter,
+    });
+  }
+
+  // Return text if body is empty, otherwise JSON
+  const contentType = response.headers.get('content-type');
+  if (contentType && contentType.includes('application/json')) {
+    return response.json();
+  }
+  return response.text();
+};
+
+export const api = {
+  // Auth
+  login: (body: {
+    identifier?: string;
+    username?: string;
+    password: string;
+    expectedRole?: LoginRoleOption;
+  }): Promise<AuthTokenResponse> =>
+    request('/auth/login', { method: 'POST', body: JSON.stringify(body) }),
+  getCurrentUser: (): Promise<UserProfileResponse> =>
+    request('/auth/me'),
+  register: (body: {
+    fullName?: string;
+    username: string;
+    email: string;
+    password: string;
+    confirmPassword: string;
+    accountType?: AccountTypeOption;
+  }): Promise<{
+    requiresVerification: boolean;
+    email: string;
+    username: string;
+    fullName?: string;
+    accountType?: AccountTypeOption;
+    adminRequestStatus?: AdminRequestStatus | null;
+    expiresInSeconds: number;
+    resendCooldownSeconds: number;
+    message: string;
+  }> => request('/auth/register', { method: 'POST', body: JSON.stringify(body) }),
+  verifyEmail: (body: { email: string; pin: string }): Promise<{
+    verified: boolean;
+    message: string;
+    username?: string;
+    fullName?: string;
+    email?: string;
+    role?: string;
+    accountType?: AccountTypeOption;
+    adminRequestStatus?: AdminRequestStatus | null;
+  }> => request('/auth/verify-email', { method: 'POST', body: JSON.stringify(body) }),
+  resendVerification: (body: { email: string }): Promise<{
+    message: string;
+    expiresInSeconds: number;
+    resendCooldownSeconds: number;
+  }> => request('/auth/resend-verification', { method: 'POST', body: JSON.stringify(body) }),
+  googleAuth: (
+    credential: string,
+    roleOrOptions?: LoginRoleOption | { expectedRole?: LoginRoleOption; accountType?: AccountTypeOption }
+  ): Promise<GoogleAuthResponse> => {
+    const opts =
+      typeof roleOrOptions === 'string' ? { expectedRole: roleOrOptions } : roleOrOptions || {};
+    return request('/auth/google', {
+      method: 'POST',
+      body: JSON.stringify({ credential, ...opts }),
+    });
+  },
+  linkGoogleAccount: (
+    linkToken: string,
+    password: string,
+    roleOrOptions?: LoginRoleOption | { expectedRole?: LoginRoleOption; accountType?: AccountTypeOption }
+  ): Promise<AuthTokenResponse> => {
+    const opts =
+      typeof roleOrOptions === 'string' ? { expectedRole: roleOrOptions } : roleOrOptions || {};
+    return request('/auth/google/link', {
+      method: 'POST',
+      body: JSON.stringify({ linkToken, password, ...opts }),
+    });
+  },
+  getAdminRequests: (_status = 'ALL'): Promise<{ requests: UserProfileResponse[] }> =>
+    Promise.resolve({ requests: [] }),
+  getAdminUsers: (search?: string): Promise<{ users: UserProfileResponse[] }> =>
+    request(`/admin/users${search ? `?search=${encodeURIComponent(search)}` : ''}`),
+  authorizeAdminUser: (userId: string): Promise<{ user: UserProfileResponse }> =>
+    request(`/admin/users/${encodeURIComponent(userId)}/authorize-admin`, { method: 'POST' }),
+  getAdminAuthorizations: (): Promise<{ authorizations: AdminAuthorizationItem[] }> =>
+    request('/admin/authorizations'),
+  createAdminAuthorization: (
+    email: string,
+    expiresInHours = 168
+  ): Promise<{ authorization: AdminAuthorizationItem }> =>
+    request('/admin/authorizations', {
+      method: 'POST',
+      body: JSON.stringify({ email, expiresInHours }),
+    }),
+  revokeAdminAuthorization: (authId: string): Promise<{ authorization: AdminAuthorizationItem }> =>
+    request(`/admin/authorizations/${encodeURIComponent(authId)}`, { method: 'DELETE' }),
+  getPermissionHistory: (roomCode?: string): Promise<{ events: PermissionAuditEvent[] }> =>
+    request(
+      `/admin/permission-history${roomCode ? `?roomCode=${encodeURIComponent(roomCode)}` : ''}`
+    ),
+
+  // Videos
+  getVideos: (search?: string) => request(`/videos${search ? `?search=${encodeURIComponent(search)}` : ''}`),
+  getVideo: (id: number | string) => request(`/videos/${encodeURIComponent(String(id))}`),
+  deleteVideo: (id: number | string) => request(`/videos/${encodeURIComponent(String(id))}`, { method: 'DELETE' }),
+  uploadVideo: (formData: FormData) => request('/videos/upload', {
+    method: 'POST',
+    body: formData,
+  }),
+
+  // Rooms
+  createRoom: (name: string, password?: string): Promise<RoomSummary> =>
+    request('/rooms', {
+      method: 'POST',
+      body: JSON.stringify(password ? { name, password } : { name }),
+    }),
+  getRooms: (): Promise<RoomSummary[]> => request('/rooms'),
+  joinRoom: (code: string, password?: string): Promise<RoomSummary> => {
+    const normalizedCode = normalizeRoomCode(code);
+    const hasPw = typeof password === 'string' && password.length > 0;
+    return request(`/rooms/join/${encodeURIComponent(normalizedCode)}`, {
+      method: 'POST',
+      ...(hasPw ? { body: JSON.stringify({ password }) } : {}),
+    });
+  },
+  getRoomDetails: (code: string): Promise<RoomSummary> =>
+    request(`/rooms/${encodeURIComponent(normalizeRoomCode(code))}`),
+  getParticipants: (code: string) =>
+    request(`/rooms/${encodeURIComponent(normalizeRoomCode(code))}/participants`),
+  getRoomMembers: (code: string): Promise<RoomSnapshotPayload> =>
+    request(`/rooms/${encodeURIComponent(normalizeRoomCode(code))}/members`),
+  getRoomMap: (code: string): Promise<RoomSnapshotPayload> =>
+    request(`/rooms/${encodeURIComponent(normalizeRoomCode(code))}/map`),
+  setLocationSharing: (
+    code: string,
+    enabled: boolean,
+    coords?: { latitude: number; longitude: number } | null
+  ): Promise<{
+    roomCode: string;
+    locationSharingEnabled: boolean;
+    members: RoomMemberItem[];
+    locations: RoomParticipantLocation[];
+    statusCounts: RoomStatusCounts;
+  }> =>
+    request(`/rooms/${encodeURIComponent(normalizeRoomCode(code))}/location-sharing`, {
+      method: 'POST',
+      body: JSON.stringify(
+        coords ? { enabled, latitude: coords.latitude, longitude: coords.longitude } : { enabled }
+      ),
+    }),
+  sendRoomLocation: (
+    code: string,
+    latitude: number,
+    longitude: number
+  ): Promise<{ location: RoomParticipantLocation }> =>
+    request(`/rooms/${encodeURIComponent(normalizeRoomCode(code))}/location`, {
+      method: 'POST',
+      body: JSON.stringify({ latitude, longitude }),
+    }),
+  leaveRoom: (
+    code: string
+  ): Promise<{ roomCode: string; left: boolean; statusCounts: RoomStatusCounts }> =>
+    request(`/rooms/${encodeURIComponent(normalizeRoomCode(code))}/leave`, {
+      method: 'POST',
+    }),
+  removeRoomMember: (
+    code: string,
+    targetUsername: string
+  ): Promise<{
+    removedUsername: string;
+    members: RoomMemberItem[];
+    locations: RoomParticipantLocation[];
+    statusCounts: RoomStatusCounts;
+    message: string;
+  }> =>
+    request(
+      `/rooms/${encodeURIComponent(normalizeRoomCode(code))}/members/${encodeURIComponent(
+        targetUsername
+      )}`,
+      { method: 'DELETE' }
+    ),
+  updateRoomMemberPermission: (
+    code: string,
+    targetUsername: string,
+    permissionLevel: 'STANDARD' | 'FULL_ACCESS',
+    canManageParticipants = false
+  ): Promise<{
+    member: any;
+    members: RoomMemberItem[];
+    statusCounts?: RoomStatusCounts;
+    message: string;
+  }> =>
+    request(
+      `/rooms/${encodeURIComponent(normalizeRoomCode(code))}/members/${encodeURIComponent(
+        targetUsername
+      )}/permissions`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ permissionLevel, canManageParticipants }),
+      }
+    ),
+  getAnalytics: (code: string) =>
+    request(`/rooms/${encodeURIComponent(normalizeRoomCode(code))}/analytics`),
+  changeVideo: (code: string, videoId: string | number) =>
+    request(`/rooms/${encodeURIComponent(normalizeRoomCode(code))}/change-video/${encodeURIComponent(String(videoId))}`, {
+      method: 'POST',
+    }),
+  endSession: (code: string) =>
+    request(`/rooms/${encodeURIComponent(normalizeRoomCode(code))}`, { method: 'DELETE' }),
+  updateRoomPassword: (code: string, password?: string | null): Promise<RoomSummary> => {
+    const encodedCode = encodeURIComponent(normalizeRoomCode(code));
+    if (password === null || password === undefined || password === '') {
+      return request(`/rooms/${encodedCode}/password`, { method: 'DELETE' });
+    }
+    return request(`/rooms/${encodedCode}/password`, {
+      method: 'PUT',
+      body: JSON.stringify({ password }),
+    });
+  },
+  getChatHistory: (code: string) =>
+    request(`/rooms/${encodeURIComponent(normalizeRoomCode(code))}/chat-history`),
+
+  // Google Drive (Official OAuth 2.0, API v3 Folder Browser & Range Playback Sessions)
+  getGoogleDriveStatus: (): Promise<DriveOAuthStatus> =>
+    request('/integrations/google-drive/status'),
+  connectGoogleDrive: (redirectPath = '/profile'): Promise<{ authorizationUrl: string; state: string }> =>
+    request('/integrations/google-drive/connect', {
+      method: 'POST',
+      body: JSON.stringify({ redirectPath }),
+    }),
+  completeGoogleDriveGisConnect: (
+    accessToken: string,
+    expiresIn?: number
+  ): Promise<{ connected: boolean; connection: any }> =>
+    request('/integrations/google-drive/gis-token', {
+      method: 'POST',
+      body: JSON.stringify({ accessToken, expiresIn }),
+    }),
+  disconnectGoogleDrive: (): Promise<{ disconnected: boolean; connection: any }> =>
+    request('/integrations/google-drive/disconnect', {
+      method: 'POST',
+    }),
+  resolveGoogleDriveFolder: (
+    folderUrl: string,
+    preferPublic = false
+  ): Promise<DriveFolderResolveResponse> =>
+    request('/google-drive/folders/resolve', {
+      method: 'POST',
+      body: JSON.stringify({ folderUrl, preferPublic }),
+    }),
+  listGoogleDriveFolderFiles: (
+    folderId: string,
+    params?: {
+      search?: string;
+      sortBy?: 'name' | 'size' | 'modifiedTime';
+      sortDir?: 'asc' | 'desc';
+      pageToken?: string;
+      pageSize?: number;
+      resourceKey?: string | null;
+      preferPublic?: boolean;
+    }
+  ): Promise<DriveFolderResolveResponse> => {
+    const qs = new URLSearchParams();
+    if (params?.search) qs.set('search', params.search);
+    if (params?.sortBy) qs.set('sortBy', params.sortBy);
+    if (params?.sortDir) qs.set('sortDir', params.sortDir);
+    if (params?.pageToken) qs.set('pageToken', params.pageToken);
+    if (params?.pageSize) qs.set('pageSize', String(params.pageSize));
+    if (params?.resourceKey) qs.set('resourceKey', params.resourceKey);
+    if (params?.preferPublic) qs.set('preferPublic', 'true');
+    const queryStr = qs.toString();
+    return request(
+      `/google-drive/folders/${encodeURIComponent(folderId)}/files${queryStr ? `?${queryStr}` : ''}`
+    );
+  },
+  getGoogleDriveFileMetadata: (
+    fileId: string,
+    opts?: { refresh?: boolean; preferPublic?: boolean }
+  ): Promise<DriveVideoItem> => {
+    const qs = new URLSearchParams();
+    if (opts?.refresh) qs.set('refresh', 'true');
+    if (opts?.preferPublic) qs.set('preferPublic', 'true');
+    const queryStr = qs.toString();
+    return request(
+      `/google-drive/files/${encodeURIComponent(fileId)}${queryStr ? `?${queryStr}` : ''}`
+    );
+  },
+  createDrivePlaybackSession: (payload: {
+    fileId?: string;
+    roomCode?: string;
+    sourceUrl?: string;
+    fileName?: string;
+    preferPublic?: boolean;
+  }): Promise<DrivePlaybackSession> =>
+    request('/google-drive/playback/create', {
+      method: 'POST',
+      body: JSON.stringify({
+        ...payload,
+        ...(payload.roomCode ? { roomCode: normalizeRoomCode(payload.roomCode) } : {}),
+      }),
+    }),
+  releaseDrivePlaybackSession: (sessionId: string) =>
+    request(`/google-drive/playback/${encodeURIComponent(sessionId)}`, {
+      method: 'DELETE',
+    }),
+  selectRoomDriveVideo: (
+    code: string,
+    fileId: string,
+    preferPublic = false
+  ): Promise<{ room: RoomSummary; driveFile: DriveVideoItem; sharingNotice?: string | null }> =>
+    request(`/rooms/${encodeURIComponent(normalizeRoomCode(code))}/drive-video`, {
+      method: 'POST',
+      body: JSON.stringify({ fileId, preferPublic }),
+    }),
+
+  // Legacy Admin Library Drive Import (now backed by official Drive API v3)
+  loadDriveFolder: (folderUrl: string) => request('/drive/folder', {
+    method: 'POST',
+    body: JSON.stringify({ folderUrl }),
+  }),
+
+  // Drive Cache
+  getCacheStatus:     (fileId: string) => request(`/drive/cache/${fileId}`),
+  listCache:          ()               => request('/drive/cache'),
+  evictCache:         (fileId: string) => request(`/drive/cache/${fileId}`, { method: 'DELETE' }),
+
+  // Viewer readiness
+  getViewerReadiness: (code: string)   => request(`/rooms/${code}/viewer-readiness`),
+
+  // Local Video Metadata
+  createLocalVideoMetadata: (body: any) => request('/videos/local-metadata', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  }),
+
+  // Shared Browser
+  ensureBrowserSession: (code: string, isPrivate = false, isYouTube = false) =>
+    request(
+      `/rooms/${code}/browser/session?isPrivate=${isPrivate ? 'true' : 'false'}&isYouTube=${isYouTube && !isPrivate ? 'true' : 'false'}`,
+      {
+        method: 'POST',
+      }
+    ),
+  closeBrowserSession: (code: string, isPrivate = false, isYouTube = false) =>
+    request(
+      `/rooms/${code}/browser/session?isPrivate=${isPrivate ? 'true' : 'false'}&isYouTube=${isYouTube && !isPrivate ? 'true' : 'false'}`,
+      {
+        method: 'DELETE',
+      }
+    ),
+  getBrowserPermissions: (code: string) =>
+    request(`/rooms/${code}/browser/permissions`),
+  grantBrowserControl: (code: string, targetUsername: string) =>
+    request(`/rooms/${code}/browser/control/grant`, {
+      method: 'POST',
+      body: JSON.stringify({ targetUsername }),
+    }),
+  revokeBrowserControl: (code: string) =>
+    request(`/rooms/${code}/browser/control/revoke`, {
+      method: 'POST',
+    }),
+  setBrowserDownloadPermission: (code: string, targetUsername: string, allowed: boolean) =>
+    request(`/rooms/${code}/browser/downloads/permission`, {
+      method: 'POST',
+      body: JSON.stringify({ targetUsername, allowed }),
+    }),
+  updateBrowserPolicy: (
+    code: string,
+    policy: {
+      isPrivate?: boolean;
+      isYouTube?: boolean;
+      adBlockingEnabled?: boolean;
+      trackerProtectionEnabled?: boolean;
+      popupBlockingEnabled?: boolean;
+      compatibilityMode?: 'standard' | 'relaxed';
+      sharedLoginEnabled?: boolean;
+    }
+  ) =>
+    request(`/rooms/${code}/browser/policy`, {
+      method: 'POST',
+      body: JSON.stringify(policy),
+    }),
+  clearBrowserHistory: (code: string, isYouTube = false) =>
+    request(`/rooms/${code}/browser/history/clear?isYouTube=${isYouTube ? 'true' : 'false'}`, {
+      method: 'POST',
+    }),
+  performBrowserAction: (code: string, body: Record<string, any>) =>
+    request(`/rooms/${code}/browser/action`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  downloadAuthorizedBrowserFile: async (code: string, downloadId: string, filename: string) => {
+    const token = getToken();
+    const res = await fetch(`${API_BASE_URL}/rooms/${code}/browser/downloads/${downloadId}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) {
+      let msg = 'Download failed or unauthorized';
+      try {
+        const err = await res.json();
+        msg = err.message || msg;
+      } catch {}
+      throw new Error(msg);
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
+};
+
