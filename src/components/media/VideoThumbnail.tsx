@@ -45,7 +45,7 @@ export const VideoThumbnail: React.FC<VideoThumbnailProps> = ({
 
   // Generate a real poster from the video itself when no image thumbnail exists.
   useEffect(() => {
-    if (src || triedVideoFrame || !isVideoSource(video.source)) return;
+    if (triedVideoFrame || !isVideoSource(video.source)) return;
     const streamUrl = resolveVideoStreamUrl(video);
     if (!streamUrl) return;
 
