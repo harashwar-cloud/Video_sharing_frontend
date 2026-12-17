@@ -10,6 +10,7 @@ interface VideoThumbnailProps {
   className?: string;
   loading?: 'lazy' | 'eager';
   previewActive?: boolean;
+  onPreviewStateChange?: (playing: boolean) => void;
   fallback: React.ReactNode;
 }
 
@@ -26,6 +27,7 @@ export const VideoThumbnail: React.FC<VideoThumbnailProps> = ({
   className = 'h-full w-full object-cover',
   loading = 'lazy',
   previewActive,
+  onPreviewStateChange,
   fallback,
 }) => {
   const initialSrc = video.thumbnailUrl || null;
@@ -161,11 +163,14 @@ export const VideoThumbnail: React.FC<VideoThumbnailProps> = ({
 
   useEffect(() => {
     const previewVideo = previewVideoRef.current;
-    if (!isPreviewActive || !previewVideo || !previewUrl || previewFailed) return;
+    if (!isPreviewActive || !previewVideo || !previewUrl || previewFailed) {
+      onPreviewStateChange?.(false);
+      return;
+    }
 
     previewVideo.muted = true;
     previewVideo.currentTime = 0;
-    previewVideo.load();
+    onPreviewStateChange?.(false);
 
     const handleMetadata = () => {
       const start = Number.isFinite(previewVideo.duration) && previewVideo.duration > 0
@@ -175,7 +180,12 @@ export const VideoThumbnail: React.FC<VideoThumbnailProps> = ({
       previewVideo.currentTime = start;
     };
     const handleSeeked = () => {
-      void previewVideo.play().catch(() => setPreviewFailed(true));
+      void previewVideo.play()
+        .then(() => onPreviewStateChange?.(true))
+        .catch(() => {
+          onPreviewStateChange?.(false);
+          setPreviewFailed(true);
+        });
     };
     const handleTimeUpdate = () => {
       if (previewVideo.currentTime >= previewStartRef.current + 30) {
@@ -188,14 +198,16 @@ export const VideoThumbnail: React.FC<VideoThumbnailProps> = ({
     previewVideo.addEventListener('seeked', handleSeeked, { once: true });
     previewVideo.addEventListener('timeupdate', handleTimeUpdate);
     previewVideo.addEventListener('error', handleError);
+    previewVideo.load();
     return () => {
       previewVideo.removeEventListener('loadedmetadata', handleMetadata);
       previewVideo.removeEventListener('seeked', handleSeeked);
       previewVideo.removeEventListener('timeupdate', handleTimeUpdate);
       previewVideo.removeEventListener('error', handleError);
       previewVideo.pause();
+      onPreviewStateChange?.(false);
     };
-  }, [isPreviewActive, previewFailed, previewUrl]);
+  }, [isPreviewActive, onPreviewStateChange, previewFailed, previewUrl]);
 
   useEffect(() => {
     return () => {
