@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { MediaVideoItem } from '../../context/MediaPlaybackContext';
 import { api } from '../../services/api';
+import { GoogleDrivePlaybackProvider } from '../../services/playbackProviders/GoogleDrivePlaybackProvider';
 import { resolveDriveProxyThumbnailEndpoint, resolveVideoStreamUrl } from '../../utils/mediaStreamHelpers';
 
 interface VideoThumbnailProps {
@@ -33,9 +34,16 @@ export const VideoThumbnail: React.FC<VideoThumbnailProps> = ({
   const objectUrlRef = useRef<string | null>(null);
   const previewVideoRef = useRef<HTMLVideoElement | null>(null);
   const previewStartRef = useRef(0);
+  const previewProviderRef = useRef<GoogleDrivePlaybackProvider | null>(null);
   const [isHovered, setIsHovered] = useState(false);
   const [previewFailed, setPreviewFailed] = useState(false);
-  const previewUrl = isVideoSource(video.source) ? resolveVideoStreamUrl(video) : null;
+  const [authorizedPreviewUrl, setAuthorizedPreviewUrl] = useState<string | null>(null);
+  const isDriveVideo = (video.source || '').toLowerCase() === 'drive' && Boolean(video.driveFileId);
+  const previewUrl = isDriveVideo
+    ? authorizedPreviewUrl
+    : isVideoSource(video.source)
+      ? resolveVideoStreamUrl(video)
+      : null;
 
   useEffect(() => {
     if (objectUrlRef.current) {
@@ -47,8 +55,50 @@ export const VideoThumbnail: React.FC<VideoThumbnailProps> = ({
     setTriedVideoFrame(false);
     setIsHovered(false);
     setPreviewFailed(false);
+    setAuthorizedPreviewUrl(null);
+    void previewProviderRef.current?.release();
+    previewProviderRef.current = null;
     setFailed(!video.thumbnailUrl);
   }, [video.id, video.thumbnailUrl, video.driveFileId]);
+
+  // Native video requests cannot attach the app's Bearer token. Create the same
+  // short-lived, per-user Drive playback session used by the room player first.
+  useEffect(() => {
+    if (!isHovered || !isDriveVideo || !video.driveFileId) {
+      setAuthorizedPreviewUrl(null);
+      void previewProviderRef.current?.release();
+      previewProviderRef.current = null;
+      return;
+    }
+
+    let cancelled = false;
+    const provider = new GoogleDrivePlaybackProvider();
+    previewProviderRef.current = provider;
+    setPreviewFailed(false);
+
+    void provider
+      .createSession({ fileId: video.driveFileId })
+      .then((descriptor) => {
+        if (cancelled) return;
+        if (!descriptor.mediaUrl) {
+          setPreviewFailed(true);
+          return;
+        }
+        setAuthorizedPreviewUrl(descriptor.mediaUrl);
+      })
+      .catch(() => {
+        if (!cancelled) setPreviewFailed(true);
+      });
+
+    return () => {
+      cancelled = true;
+      setAuthorizedPreviewUrl(null);
+      if (previewProviderRef.current === provider) {
+        previewProviderRef.current = null;
+      }
+      void provider.release();
+    };
+  }, [isDriveVideo, isHovered, video.driveFileId]);
 
   // Generate a real poster from the video itself when no image thumbnail exists.
   useEffect(() => {
