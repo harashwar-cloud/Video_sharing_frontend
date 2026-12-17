@@ -198,7 +198,7 @@ export const VideoThumbnail: React.FC<VideoThumbnailProps> = ({
       onPreviewComplete?.();
     };
     const handleTimeUpdate = () => {
-      if (previewVideo.currentTime >= previewStartRef.current + 30) completePreview();
+      if (previewVideo.currentTime >= previewStartRef.current + 20) completePreview();
     };
     const handleEnded = () => completePreview();
     const handleError = () => setPreviewFailed(true);
