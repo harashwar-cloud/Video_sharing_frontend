@@ -13,9 +13,16 @@ import { AlertBanner, Button, EmptyState, SkeletonBlock } from '../components/ui
 import { useMediaPlayback, type MediaVideoItem } from '../context/MediaPlaybackContext';
 import { api, getRole, getToken, setAuthData, type RoomSummary } from '../services/api';
 import type { UserProfileResponse } from '../utils/authValidation.ts';
+import { isPlayableMediaItem } from '../utils/mediaStreamHelpers.ts';
 
 type SourceFilter = 'ALL' | 'upload' | 'drive' | 'local';
 type SortOption = 'recent' | 'title' | 'duration' | 'size';
+
+function normalizeSortParam(raw: string | null): SortOption {
+  const clean = (raw || '').trim().toLowerCase();
+  if (clean === 'title' || clean === 'duration' || clean === 'size') return clean;
+  return 'recent';
+}
 
 export const ExplorePage: React.FC = () => {
   const navigate = useNavigate();
@@ -40,7 +47,18 @@ export const ExplorePage: React.FC = () => {
 
   const [searchQuery, setSearchQuery] = useState(initialQuery);
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>(normalizedInitialSource);
-  const [sortBy, setSortBy] = useState<SortOption>('recent');
+  const [sortBy, setSortBy] = useState<SortOption>(normalizeSortParam(searchParams.get('sort')));
+
+  useEffect(() => {
+    const qParam = searchParams.get('search') || '';
+    const srcParam = (searchParams.get('source') || 'ALL').toLowerCase();
+    const normSrc: SourceFilter =
+      srcParam === 'upload' || srcParam === 'drive' || srcParam === 'local' ? srcParam : 'ALL';
+    const normSort = normalizeSortParam(searchParams.get('sort'));
+    setSearchQuery(qParam);
+    setSourceFilter(normSrc);
+    setSortBy(normSort);
+  }, [searchParams]);
 
   const [watchTogetherVideo, setWatchTogetherVideo] = useState<MediaVideoItem | null>(null);
   const [watchTogetherOpen, setWatchTogetherOpen] = useState(false);
@@ -72,7 +90,7 @@ export const ExplorePage: React.FC = () => {
         if (cancelled) return;
         setUserProfile(me);
         setRole(me.role);
-        setAuthData(token, me.username, me.role);
+        setAuthData(token, me.username, me.role, Boolean(me.isTeamMember));
       })
       .catch(() => {});
     return () => {
@@ -93,21 +111,34 @@ export const ExplorePage: React.FC = () => {
     setSearchParams(next, { replace: true });
   };
 
+  const handleSelectSort = (nextSort: SortOption) => {
+    setSortBy(nextSort);
+    const next = new URLSearchParams(searchParams);
+    if (nextSort === 'recent') next.delete('sort');
+    else next.set('sort', nextSort);
+    setSearchParams(next, { replace: true });
+  };
+
+  const playableVideos = useMemo(
+    () => videos.filter((v) => isPlayableMediaItem(v)),
+    [videos]
+  );
+
   const sourceCounts = useMemo(() => {
     let upload = 0;
     let drive = 0;
     let local = 0;
-    for (const v of videos) {
+    for (const v of playableVideos) {
       const src = (v.source || 'upload').toLowerCase();
       if (src === 'drive') drive++;
       else if (src === 'local') local++;
       else upload++;
     }
-    return { all: videos.length, upload, drive, local };
-  }, [videos]);
+    return { all: playableVideos.length, upload, drive, local };
+  }, [playableVideos]);
 
   const filteredAndSortedVideos = useMemo(() => {
-    const list = videos.filter((v) => {
+    const list = playableVideos.filter((v) => {
       const src = (v.source || 'upload').toLowerCase();
       if (sourceFilter === 'ALL') return true;
       return src === sourceFilter;
@@ -128,7 +159,7 @@ export const ExplorePage: React.FC = () => {
       });
     }
     return sorted;
-  }, [videos, sourceFilter, sortBy]);
+  }, [playableVideos, sourceFilter, sortBy]);
 
   const handlePlay = (video: MediaVideoItem) => {
     if ((video.source || '').toLowerCase() === 'local') {
@@ -156,7 +187,7 @@ export const ExplorePage: React.FC = () => {
       onWatchTogether={handleOpenWatchTogetherById}
       userProfile={userProfile}
     >
-      <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-8">
+      <div className="space-y-8">
         {/* Page Header + Filter Controls */}
         <section className="rounded-3xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-5 sm:p-7 space-y-5">
           <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
@@ -170,8 +201,8 @@ export const ExplorePage: React.FC = () => {
             </div>
 
             {isAdmin && (
-              <Button variant="primary" size="sm" onClick={() => navigate('/admin')}>
-                Manage Uploads &amp; Drive
+              <Button variant="primary" size="sm" onClick={() => navigate('/import-source')}>
+                Import Source
               </Button>
             )}
           </div>
@@ -212,7 +243,7 @@ export const ExplorePage: React.FC = () => {
               <select
                 aria-label="Sort videos"
                 value={sortBy}
-                onChange={(e) => setSortBy(e.target.value as SortOption)}
+                onChange={(e) => handleSelectSort(e.target.value as SortOption)}
                 className="h-11 rounded-xl border border-[var(--mb-border-default)] bg-[var(--mb-bg-input)] px-3 text-xs font-semibold text-[var(--mb-text-primary)] focus:border-[var(--mb-accent-primary)] focus:outline-none"
               >
                 <option value="recent">Sort: Recently Added</option>
@@ -263,7 +294,16 @@ export const ExplorePage: React.FC = () => {
           />
         </section>
 
-        {error && <AlertBanner tone="error">{error}</AlertBanner>}
+        {error && (
+          <AlertBanner tone="error">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <span>{error}</span>
+              <Button variant="secondary" size="sm" onClick={() => void loadExploreData()}>
+                Retry
+              </Button>
+            </div>
+          </AlertBanner>
+        )}
 
         {/* Results Grid */}
         <section aria-label="Video Catalog">

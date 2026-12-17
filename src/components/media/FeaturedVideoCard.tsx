@@ -2,6 +2,7 @@ import React from 'react';
 import { Film, Globe, Play, Plus, Tv, Users } from 'lucide-react';
 import type { MediaVideoItem } from '../../context/MediaPlaybackContext';
 import { Button } from '../ui';
+import { VideoThumbnail } from './VideoThumbnail';
 import {
   formatMediaDuration,
   getVideoSourceMeta,
@@ -148,25 +149,25 @@ export const FeaturedVideoCard: React.FC<FeaturedVideoCardProps> = ({
         {/* Right visual preview tile (kept cinema-dark) */}
         <div className="lg:col-span-5">
           <div className="mb-media-stage relative aspect-video w-full overflow-hidden rounded-2xl border border-white/10 bg-[#10131A] shadow-2xl">
-            {video.thumbnailUrl ? (
-              <img
-                src={video.thumbnailUrl}
-                alt={video.title}
-                className="h-full w-full object-cover"
-              />
-            ) : (
-              <div className="h-full w-full flex flex-col items-center justify-center p-6 text-center bg-[radial-gradient(circle_at_center,rgba(225,29,72,0.18),transparent_70%)]">
-                <div className="h-14 w-14 rounded-2xl bg-[#181B24] border border-white/10 flex items-center justify-center shadow-lg">
-                  <Film className="h-7 w-7 text-[#E11D48]" aria-hidden="true" />
+            <VideoThumbnail
+              video={video}
+              alt={video.title}
+              className="h-full w-full object-cover"
+              loading="eager"
+              fallback={
+                <div className="h-full w-full flex flex-col items-center justify-center p-6 text-center bg-[radial-gradient(circle_at_center,rgba(225,29,72,0.18),transparent_70%)]">
+                  <div className="h-14 w-14 rounded-2xl bg-[#181B24] border border-white/10 flex items-center justify-center shadow-lg">
+                    <Film className="h-7 w-7 text-[#E11D48]" aria-hidden="true" />
+                  </div>
+                  <p className="mt-3 text-sm font-semibold text-white line-clamp-1">
+                    {video.title}
+                  </p>
+                  {metaLine && (
+                    <p className="mt-1 text-xs text-[#A1A1AA]">{metaLine}</p>
+                  )}
                 </div>
-                <p className="mt-3 text-sm font-semibold text-white line-clamp-1">
-                  {video.title}
-                </p>
-                {metaLine && (
-                  <p className="mt-1 text-xs text-[#A1A1AA]">{metaLine}</p>
-                )}
-              </div>
-            )}
+              }
+            />
           </div>
         </div>
       </div>

@@ -17,6 +17,7 @@ export interface ShareCopyResult {
 }
 
 const SAFE_ROOM_PATH_RE = /^\/room\/[A-Za-z0-9_-]{1,32}$/;
+const SAFE_APP_ROUTES = new Set(['/dashboard', '/import-source', '/explore', '/rooms', '/profile']);
 const justJoinedTimestamps = new Map<string, number>();
 
 /**
@@ -79,7 +80,7 @@ export function sanitizeRedirectPath(
       return fallback;
     }
     const pathname = parsed.pathname;
-    if (pathname === '/dashboard' || SAFE_ROOM_PATH_RE.test(pathname)) {
+    if (SAFE_APP_ROUTES.has(pathname) || SAFE_ROOM_PATH_RE.test(pathname)) {
       return pathname;
     }
   } catch {

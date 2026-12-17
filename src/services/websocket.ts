@@ -1,27 +1,47 @@
 import { Client, StompHeaders } from '@stomp/stompjs';
 import type { IMessage } from '@stomp/stompjs';
-import { getToken } from './api';
+import { getToken } from './api.ts';
 import type {
   RoomMemberItem,
   RoomParticipantLocation,
   RoomSnapshotEvent,
   RoomStatusCounts,
-} from '../utils/authValidation';
+} from '../utils/authValidation.ts';
 
 export class RoomSocketClient {
   private client: Client | null = null;
   private roomCode: string;
+  private clockOffsetMs = 0;
+  private clockSampleCount = 0;
   private onConnectCallback?: () => void;
   private onDisconnectCallback?: () => void;
-  
+  private onClockOffsetChange?: (offsetMs: number) => void;
+
   constructor(roomCode: string) {
     this.roomCode = roomCode;
+  }
+
+  getClockOffsetMs(): number {
+    return this.clockOffsetMs;
+  }
+
+  private updateClockOffsetSample(serverTimestampMs: number) {
+    if (!Number.isFinite(serverTimestampMs) || serverTimestampMs <= 0) return;
+    const rawOffset = serverTimestampMs - Date.now();
+    if (this.clockSampleCount === 0) {
+      this.clockOffsetMs = Math.round(rawOffset);
+    } else {
+      this.clockOffsetMs = Math.round(this.clockOffsetMs * 0.8 + rawOffset * 0.2);
+    }
+    this.clockSampleCount += 1;
+    this.onClockOffsetChange?.(this.clockOffsetMs);
   }
 
   connect(
     callbacks: {
       onConnect?: () => void;
       onDisconnect?: () => void;
+      onClockOffsetChange?: (offsetMs: number) => void;
       onSync?: (message: any) => void;
       onChat?: (message: any) => void;
       onParticipants?: (members: string[]) => void;
@@ -47,8 +67,9 @@ export class RoomSocketClient {
 
     this.onConnectCallback = callbacks.onConnect;
     this.onDisconnectCallback = callbacks.onDisconnect;
+    this.onClockOffsetChange = callbacks.onClockOffsetChange;
 
-    const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:8080';
+    const apiUrl = import.meta.env?.VITE_API_URL || 'http://localhost:8080';
     const wsBase = apiUrl.startsWith('https')
       ? apiUrl.replace(/^https/, 'wss')
       : apiUrl.replace(/^http/, 'ws');
@@ -65,13 +86,20 @@ export class RoomSocketClient {
     });
 
     this.client.onConnect = (frame) => {
-      console.log('Connected to Stomp broker: ' + frame);
+      const serverTimeHdr = Number(frame.headers?.['server-time'] || frame.headers?.['server-timestamp']);
+      if (Number.isFinite(serverTimeHdr) && serverTimeHdr > 0) {
+        this.updateClockOffsetSample(serverTimeHdr);
+      }
 
       // Subscribe to all room topics BEFORE emitting SYNC_REQUEST or JOIN
       // so the joining participant never misses the backend SYNC_STATE reply.
       if (callbacks.onSync) {
         this.client?.subscribe(`/topic/room/${this.roomCode}/sync`, (message: IMessage) => {
-          callbacks.onSync?.(JSON.parse(message.body));
+          const parsed = JSON.parse(message.body);
+          if (typeof parsed?.serverTimestamp === 'number') {
+            this.updateClockOffsetSample(parsed.serverTimestamp);
+          }
+          callbacks.onSync?.(parsed);
         });
       }
 

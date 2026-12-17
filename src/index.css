@@ -303,10 +303,7 @@ dialog.mb-dialog::backdrop {
   border-color: #10b981;
 }
 
-/* Astryx theme-friendly Light/Dark semantic override helpers for legacy dark utility classes */
-html[data-theme='light'] .mb-app-shell .text-white {
-  color: var(--mb-text-primary);
-}
+/* Keep cinema viewport dark-styled white text in light mode */
 html[data-theme='light'] .mb-media-stage .text-white {
   color: #ffffff;
 }

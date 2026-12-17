@@ -1,4 +1,4 @@
-import { getToken } from './api';
+import { getToken } from './api.ts';
 
 export interface BrowserTabInfo {
   tabId: string;
@@ -223,7 +223,7 @@ export class BrowserSocketClient {
       return;
     }
 
-    const apiUrl = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8080';
+    const apiUrl = import.meta.env?.VITE_API_URL || 'http://127.0.0.1:8080';
     const wsBase = apiUrl.startsWith('https')
       ? apiUrl.replace(/^https/, 'wss')
       : apiUrl.replace(/^http/, 'ws');
@@ -330,10 +330,14 @@ export class BrowserSocketClient {
       }
     };
 
-    ws.onclose = () => {
+    ws.onclose = (ev) => {
       if (this.ws !== ws) return;
       this.ws = null;
       this.callbacks.onConnectionChange?.(false);
+      if (ev.code === 1008) {
+        this.closedByUser = true;
+        return;
+      }
       if (!this.closedByUser && !this.reconnectTimer) {
         this.reconnectTimer = setTimeout(() => {
           this.reconnectTimer = null;
@@ -440,7 +444,7 @@ export class BrowserVideoSocketClient {
     const token = getToken();
     if (!token) return;
 
-    const apiUrl = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8080';
+    const apiUrl = import.meta.env?.VITE_API_URL || 'http://127.0.0.1:8080';
     const wsBase = apiUrl.startsWith('https')
       ? apiUrl.replace(/^https/, 'wss')
       : apiUrl.replace(/^http/, 'ws');
@@ -494,10 +498,14 @@ export class BrowserVideoSocketClient {
       }
     };
 
-    ws.onclose = () => {
+    ws.onclose = (ev) => {
       if (this.ws !== ws) return;
       this.ws = null;
       this.callbacks.onConnectionChange?.(false);
+      if (ev.code === 1008) {
+        this.closedByUser = true;
+        return;
+      }
       if (!this.closedByUser && !this.reconnectTimer) {
         const delayMs = Math.min(2500, 400 * Math.pow(2, Math.min(3, this.reconnectAttempt)));
         this.reconnectAttempt += 1;

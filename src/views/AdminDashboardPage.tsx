@@ -341,7 +341,7 @@ export const AdminDashboardPage: React.FC = () => {
       }}
       userProfile={userProfile}
     >
-      <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-8">
+      <div className="space-y-8">
         {/* Console Header */}
         <section className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
@@ -434,7 +434,7 @@ export const AdminDashboardPage: React.FC = () => {
         </div>
 
         {/* Section 1: Users Management */}
-        {(activeTab === 'users' || activeTab === 'overview') && (
+        {activeTab === 'users' && (
           <section className="rounded-3xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-6 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
@@ -532,7 +532,7 @@ export const AdminDashboardPage: React.FC = () => {
         )}
 
         {/* Section 2: Room Management, Participants & Full Access */}
-        {(activeTab === 'rooms' || activeTab === 'overview') && (
+        {activeTab === 'rooms' && (
           <section className="rounded-3xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-6 space-y-5">
             <SectionHeader
               title={`Room Participants & Full Access (${rooms.length} Active)`}
@@ -712,7 +712,7 @@ export const AdminDashboardPage: React.FC = () => {
         )}
 
         {/* Section 4: Permission History */}
-        {(activeTab === 'history' || activeTab === 'overview') && (
+        {activeTab === 'history' && (
           <section className="rounded-3xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-6 space-y-4">
             <h2 className="text-base font-bold text-[var(--mb-text-primary)] flex items-center gap-2">
               <History className="h-5 w-5 text-[var(--mb-accent-secondary)]" aria-hidden="true" />

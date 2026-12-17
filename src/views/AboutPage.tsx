@@ -128,10 +128,11 @@ export const AboutPage: React.FC = () => {
               streamlined web interface.
             </p>
             <p className="text-sm sm:text-base text-[var(--mb-text-secondary)] leading-relaxed">
-              The platform is structured around clear roles: <strong className="text-[var(--mb-text-primary)]">Hosts (Admins)</strong>{' '}
-              manage video libraries, create invite-only rooms with 6-character room codes, and
-              control playback; <strong className="text-[var(--mb-text-primary)]">Viewers</strong> join rooms, confirm
-              playback readiness, and participate in synchronized viewing and discussion.
+              The platform is structured around clear roles: <strong className="text-[var(--mb-text-primary)]">Room Hosts (Admin accounts)</strong>{' '}
+              upload or link videos, create invite-only rooms with 6-character room codes, and
+              manage room playback and participant access; <strong className="text-[var(--mb-text-primary)]">Viewers</strong> join rooms, confirm
+              playback readiness, and participate in synchronized viewing and discussion; and internal <strong className="text-[var(--mb-text-primary)]">Movbee Team</strong>{' '}
+              administrators manage platform-wide accounts.
             </p>
           </div>
 
@@ -143,7 +144,7 @@ export const AboutPage: React.FC = () => {
             <ul className="space-y-3 text-sm text-[var(--mb-text-secondary)]">
               <li className="flex items-start gap-2.5">
                 <CheckCircle2 className="w-4 h-4 text-[var(--mb-status-success)] shrink-0 mt-0.5" aria-hidden="true" />
-                <span>Authenticated JWT sessions with separate Viewer and Host/Admin permissions.</span>
+                <span>Authenticated JWT sessions separating Viewers, Room Hosts, and Movbee internal team administrators.</span>
               </li>
               <li className="flex items-start gap-2.5">
                 <CheckCircle2 className="w-4 h-4 text-[var(--mb-status-success)] shrink-0 mt-0.5" aria-hidden="true" />

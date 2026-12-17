@@ -1,26 +1,43 @@
-import { useEffect, useState } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate, useLocation, Link } from 'react-router-dom';
 import { MotionConfig } from 'framer-motion';
 import { ShieldAlert } from 'lucide-react';
 import { LandingPage } from './views/LandingPage';
-import { AboutPage } from './views/AboutPage';
-import { ContactPage } from './views/ContactPage';
-import { PrivacyPolicyPage } from './views/PrivacyPolicyPage';
-import { TermsPage } from './views/TermsPage';
-import { Login } from './views/Login';
-import { Register } from './views/Register';
-import { VerifyEmail } from './views/VerifyEmail';
-import { Dashboard } from './views/Dashboard';
-import { ExplorePage } from './views/ExplorePage';
-import { RoomsPage } from './views/RoomsPage';
-import { AdminDashboardPage } from './views/AdminDashboardPage';
-import { ProfilePage } from './views/ProfilePage';
-import { Room } from './views/Room';
 import { MediaPlaybackProvider } from './context/MediaPlaybackContext';
 import { ThemeModeProvider } from './context/ThemeContext';
 import { api, getToken, setAuthData } from './services/api';
 import { sanitizeRedirectPath } from './utils/roomAccess.ts';
 import { isAdminRole } from './utils/authValidation.ts';
+
+function lazyNamed<TModule extends Record<string, React.ComponentType<any>>>(
+  loader: () => Promise<TModule>,
+  exportName: keyof TModule
+) {
+  return lazy(async () => {
+    const mod = await loader();
+    return { default: mod[exportName] };
+  });
+}
+
+const AboutPage = lazyNamed(() => import('./views/AboutPage'), 'AboutPage');
+const ContactPage = lazyNamed(() => import('./views/ContactPage'), 'ContactPage');
+const PrivacyPolicyPage = lazyNamed(() => import('./views/PrivacyPolicyPage'), 'PrivacyPolicyPage');
+const TermsPage = lazyNamed(() => import('./views/TermsPage'), 'TermsPage');
+const Login = lazyNamed(() => import('./views/Login'), 'Login');
+const Register = lazyNamed(() => import('./views/Register'), 'Register');
+const VerifyEmail = lazyNamed(() => import('./views/VerifyEmail'), 'VerifyEmail');
+const Dashboard = lazyNamed(() => import('./views/Dashboard'), 'Dashboard');
+const ExplorePage = lazyNamed(() => import('./views/ExplorePage'), 'ExplorePage');
+const RoomsPage = lazyNamed(() => import('./views/RoomsPage'), 'RoomsPage');
+const ImportSourcePage = lazyNamed(() => import('./views/ImportSourcePage'), 'ImportSourcePage');
+const ProfilePage = lazyNamed(() => import('./views/ProfilePage'), 'ProfilePage');
+const Room = lazyNamed(() => import('./views/Room'), 'Room');
+
+const RouteFallback = () => (
+  <div className="min-h-screen bg-[var(--mb-bg-canvas)] text-[var(--mb-text-muted)] flex items-center justify-center p-6 text-sm">
+    Loading Movbee...
+  </div>
+);
 
 const ScrollToTop = () => {
   const { pathname, hash } = useLocation();
@@ -78,7 +95,7 @@ const AdminRoute = ({ children }: { children: React.ReactNode }) => {
     const loginUrl = safeTarget
       ? `/login?redirect=${encodeURIComponent(safeTarget)}`
       : '/login';
-    return <Navigate to={loginUrl} state={{ from: safeTarget || '/admin' }} replace />;
+    return <Navigate to={loginUrl} state={{ from: safeTarget || '/import-source' }} replace />;
   }
 
   if (status === 'checking') {
@@ -121,7 +138,8 @@ function App() {
         <MediaPlaybackProvider>
         <Router>
           <ScrollToTop />
-          <Routes>
+          <Suspense fallback={<RouteFallback />}>
+            <Routes>
             {/* Public Routes */}
             <Route path="/" element={<LandingPage />} />
             <Route path="/about" element={<AboutPage />} />
@@ -166,13 +184,14 @@ function App() {
               }
             />
             <Route
-              path="/admin"
+              path="/import-source"
               element={
                 <AdminRoute>
-                  <AdminDashboardPage />
+                  <ImportSourcePage />
                 </AdminRoute>
               }
             />
+            <Route path="/admin" element={<Navigate to="/import-source" replace />} />
             <Route
               path="/room/:code"
               element={
@@ -184,7 +203,8 @@ function App() {
 
             {/* Fallback Route */}
             <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
+            </Routes>
+          </Suspense>
         </Router>
       </MediaPlaybackProvider>
     </MotionConfig>

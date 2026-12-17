@@ -111,7 +111,11 @@ export const StatusBadge: React.FC<{
 }> = ({ tone = 'neutral', dot = false, children, className = '' }) => (
   <Badge
     variant={BADGE_VARIANT_MAP[tone]}
-    label={children}
+    label={
+      <span className="inline-flex items-center gap-1.5 min-w-0 leading-none [&>svg]:inline-block [&>svg]:shrink-0">
+        {children}
+      </span>
+    }
     icon={
       dot ? (
         <StatusDot
@@ -121,7 +125,7 @@ export const StatusBadge: React.FC<{
         />
       ) : undefined
     }
-    className={className}
+    className={`whitespace-nowrap [&>*]:inline-flex [&>*]:items-center [&>*]:gap-1.5 ${className}`}
   />
 );
 

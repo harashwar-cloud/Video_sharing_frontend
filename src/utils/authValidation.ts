@@ -16,6 +16,7 @@ export interface AuthTokenResponse {
   username: string;
   fullName?: string;
   role: string;
+  isTeamMember?: boolean;
   requestedAccountType?: AccountTypeOption;
   adminRequestStatus?: AdminRequestStatus | null;
   isNewUser?: boolean;
@@ -121,6 +122,7 @@ export interface UserProfileResponse {
   username: string;
   fullName?: string;
   role: string;
+  isTeamMember?: boolean;
   active: boolean;
   email?: string;
   displayName?: string;
@@ -248,6 +250,12 @@ export interface PermissionAuditEvent {
 
 export function isAdminRole(role?: string | null): boolean {
   return (role || '').trim() === 'ROLE_ADMIN';
+}
+
+export function isTeamMemberUser(
+  user?: { role?: string | null; isTeamMember?: boolean | null } | null
+): boolean {
+  return Boolean(user && isAdminRole(user.role) && user.isTeamMember);
 }
 
 export function hasValidAdminLoginRole(selectedRole: LoginRoleOption, serverRole?: string | null): boolean {

@@ -2,6 +2,7 @@ import React from 'react';
 import { Cloud, Film, HardDrive, Play, Trash2, Users } from 'lucide-react';
 import type { MediaVideoItem } from '../../context/MediaPlaybackContext';
 import { Button } from '../ui';
+import { VideoThumbnail } from './VideoThumbnail';
 import {
   formatMediaDuration,
   getVideoSourceMeta,
@@ -26,6 +27,7 @@ export const VideoCard: React.FC<VideoCardProps> = ({
   const sourceMeta = getVideoSourceMeta(video.source);
   const durationLabel = formatMediaDuration(video.duration);
   const subtitle = getVideoSubtitleLine(video);
+  const isPlayable = video.isPlayableVideo !== false;
   const isLocalOnly = (video.source || '').toLowerCase() === 'local';
 
   const SourceIcon =
@@ -46,20 +48,30 @@ export const VideoCard: React.FC<VideoCardProps> = ({
           aria-hidden="true"
         />
 
-        {video.thumbnailUrl ? (
-          <img
-            src={video.thumbnailUrl}
+        {isPlayable ? (
+          <VideoThumbnail
+            video={video}
             alt={video.title}
             className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
             loading="lazy"
+            fallback={
+              <div className="relative h-full w-full flex flex-col items-center justify-center p-4 text-center">
+                <div className="h-12 w-12 rounded-2xl border border-white/10 bg-[#181B24]/90 flex items-center justify-center shadow-lg">
+                  <SourceIcon className="h-5 w-5 text-[#E11D48]" aria-hidden="true" />
+                </div>
+                <span className="mt-2.5 text-[11px] font-medium uppercase tracking-wider text-[#A1A1AA]">
+                  {video.resolution || sourceMeta.label}
+                </span>
+              </div>
+            }
           />
         ) : (
           <div className="relative h-full w-full flex flex-col items-center justify-center p-4 text-center">
             <div className="h-12 w-12 rounded-2xl border border-white/10 bg-[#181B24]/90 flex items-center justify-center shadow-lg">
-              <SourceIcon className="h-5 w-5 text-[#E11D48]" aria-hidden="true" />
+              <SourceIcon className="h-5 w-5 text-[#A1A1AA]" aria-hidden="true" />
             </div>
             <span className="mt-2.5 text-[11px] font-medium uppercase tracking-wider text-[#A1A1AA]">
-              {video.resolution || sourceMeta.label}
+              Unsupported File
             </span>
           </div>
         )}
@@ -96,7 +108,7 @@ export const VideoCard: React.FC<VideoCardProps> = ({
         )}
 
         {/* Center Play overlay button */}
-        {onPlay && !isLocalOnly && (
+        {onPlay && !isLocalOnly && isPlayable && (
           <button
             type="button"
             onClick={() => onPlay(video)}
@@ -128,16 +140,18 @@ export const VideoCard: React.FC<VideoCardProps> = ({
               variant="secondary"
               size="sm"
               onClick={() => onPlay(video)}
-              disabled={isLocalOnly}
+              disabled={isLocalOnly || !isPlayable}
               title={
-                isLocalOnly
+                !isPlayable
+                  ? 'This file format cannot be played in browser video players'
+                  : isLocalOnly
                   ? 'Local reference videos are selected directly inside a watch room'
                   : `Play ${video.title}`
               }
               className="flex-1 !min-h-[34px] !py-1.5 !px-2.5 !text-xs"
             >
               <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-              {isLocalOnly ? 'Room Local' : 'Play'}
+              {!isPlayable ? 'Unsupported' : isLocalOnly ? 'Room Local' : 'Play'}
             </Button>
           )}
 

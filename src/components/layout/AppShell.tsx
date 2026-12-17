@@ -8,32 +8,37 @@ import {
   Globe,
   Home,
   Info,
-  Key,
   LogOut,
   Menu,
   Monitor,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
-  Plus,
   Search,
   Settings,
-  ShieldCheck,
+  UploadCloud,
   Sliders,
   Sun,
   Tv,
   User as UserIcon,
-  Users,
   X,
 } from 'lucide-react';
 import { Badge } from '@astryxdesign/core/Badge';
 import { DropdownMenu, type DropdownMenuOption } from '@astryxdesign/core/DropdownMenu';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { Popover } from '@astryxdesign/core/Popover';
-import { api, clearAuthData, getRole, getToken, getUsername, setAuthData } from '../../services/api';
+import {
+  api,
+  clearAuthData,
+  getIsTeamMember,
+  getRole,
+  getToken,
+  getUsername,
+  setAuthData,
+} from '../../services/api';
+import { isTeamMemberUser, type UserProfileResponse } from '../../utils/authValidation.ts';
 import { useMediaPlayback } from '../../context/MediaPlaybackContext';
 import { useMovbeeTheme } from '../../context/ThemeContext';
-import type { UserProfileResponse } from '../../utils/authValidation.ts';
 import { BrandLogo, StatusBadge, UserAvatar } from '../ui';
 import { MiniPlayer } from '../media/MiniPlayer';
 
@@ -66,7 +71,11 @@ export const AppShell: React.FC<AppShellProps> = ({
   const [profile, setProfile] = useState<UserProfileResponse | null>(userProfile ?? null);
   const [username, setUsername] = useState<string>(() => userProfile?.username || getUsername() || 'User');
   const [role, setRole] = useState<string>(() => userProfile?.role || getRole() || '');
+  const [isTeamMember, setIsTeamMember] = useState<boolean>(() =>
+    Boolean(userProfile?.isTeamMember ?? getIsTeamMember())
+  );
   const isAdmin = role === 'ROLE_ADMIN';
+  const hasTeamAccess = isTeamMemberUser({ role, isTeamMember });
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
@@ -83,6 +92,7 @@ export const AppShell: React.FC<AppShellProps> = ({
       setProfile(userProfile);
       setUsername(userProfile.username);
       setRole(userProfile.role);
+      setIsTeamMember(Boolean(userProfile.isTeamMember));
     }
   }, [userProfile]);
 
@@ -98,7 +108,8 @@ export const AppShell: React.FC<AppShellProps> = ({
         setProfile(me);
         setUsername(me.username);
         setRole(me.role);
-        setAuthData(token, me.username, me.role);
+        setIsTeamMember(Boolean(me.isTeamMember));
+        setAuthData(token, me.username, me.role, Boolean(me.isTeamMember));
       })
       .catch(() => {});
     return () => {
@@ -110,6 +121,26 @@ export const AppShell: React.FC<AppShellProps> = ({
     setMobileDrawerOpen(false);
     setNotificationsOpen(false);
   }, [pathname, search]);
+
+  useEffect(() => {
+    const onCustomToggle = (event: Event) => {
+      const detail = (event as CustomEvent<boolean>).detail;
+      if (typeof detail === 'boolean') {
+        setSidebarCollapsed(detail);
+      }
+    };
+    const onStorageToggle = (event: StorageEvent) => {
+      if (event.key === SIDEBAR_COLLAPSE_KEY) {
+        setSidebarCollapsed(event.newValue === '1');
+      }
+    };
+    window.addEventListener('movbee:sidebar-collapse', onCustomToggle);
+    window.addEventListener('storage', onStorageToggle);
+    return () => {
+      window.removeEventListener('movbee:sidebar-collapse', onCustomToggle);
+      window.removeEventListener('storage', onStorageToggle);
+    };
+  }, []);
 
   useEffect(() => {
     const dialog = drawerRef.current;
@@ -150,9 +181,20 @@ export const AppShell: React.FC<AppShellProps> = ({
   const activeTopNav = (to: string) => {
     if (to === '/dashboard') return pathname === '/dashboard';
     if (to === '/explore') return pathname === '/explore';
-    if (to === '/rooms') return pathname === '/rooms' && !search.includes('action=browser');
-    if (to === '/rooms?action=browser') return pathname === '/rooms' && search.includes('action=browser');
-    if (to === '/admin') return pathname === '/admin';
+    if (to === '/rooms') {
+      return (
+        pathname === '/rooms' &&
+        !search.includes('tab=browser') &&
+        !search.includes('action=browser')
+      );
+    }
+    if (to === '/rooms?tab=browser') {
+      return (
+        pathname === '/rooms' &&
+        (search.includes('tab=browser') || search.includes('action=browser'))
+      );
+    }
+    if (to === '/import-source') return pathname === '/import-source';
     return pathname === to;
   };
 
@@ -160,14 +202,12 @@ export const AppShell: React.FC<AppShellProps> = ({
     { to: '/dashboard', label: 'Home', icon: Home },
     { to: '/explore', label: 'Explore', icon: Compass },
     { to: '/rooms', label: 'Watch Together', icon: Tv },
-    { to: '/rooms?action=browser', label: 'Shared Browser', icon: Globe },
-    ...(isAdmin ? [{ to: '/admin', label: 'Admin', icon: ShieldCheck }] : []),
+    { to: '/rooms?tab=browser', label: 'Shared Browser', icon: Globe },
+    ...(isAdmin ? [{ to: '/import-source', label: 'Import Source', icon: UploadCloud }] : []),
   ];
 
   const isRecentlyAddedActive = pathname === '/explore' && search.includes('sort=recent');
-  const isJoinRoomsActive = pathname === '/rooms' && search.includes('action=join');
-  const isCreateRoomsActive = pathname === '/rooms' && search.includes('action=create');
-  const notificationCount = isAdmin ? pendingAdminRequestsCount : 0;
+  const notificationCount = hasTeamAccess ? pendingAdminRequestsCount : 0;
 
   const accountMenuItems: DropdownMenuOption[] = [
     {
@@ -193,14 +233,12 @@ export const AppShell: React.FC<AppShellProps> = ({
           onClick: () => navigate('/profile#preferences'),
         },
         ...(isAdmin
-          ? [
-              {
-                id: 'admin',
-                label: 'Admin Dashboard',
-                icon: <ShieldCheck className="w-4 h-4 text-[var(--mb-accent-primary)]" aria-hidden="true" />,
-                onClick: () => navigate('/admin'),
-              },
-            ]
+          ? [{
+              id: 'import-source',
+              label: 'Import Source',
+              icon: <UploadCloud className="w-4 h-4 text-[var(--mb-accent-primary)]" aria-hidden="true" />,
+              onClick: () => navigate('/import-source'),
+            }]
           : []),
       ],
     },
@@ -303,70 +341,6 @@ export const AppShell: React.FC<AppShellProps> = ({
         </Link>
       </div>
 
-      {/* Your Space Section */}
-      <div className="space-y-1">
-        {!compact && (
-          <p className="px-3 text-xs font-semibold text-[var(--mb-text-muted)] tracking-wide mb-2">
-            Your Space
-          </p>
-        )}
-        <Link
-          to="/rooms"
-          aria-current={
-            pathname === '/rooms' && !isJoinRoomsActive && !isCreateRoomsActive ? 'page' : undefined
-          }
-          title="Watch Rooms"
-          className={`min-h-[40px] px-3 py-2 rounded-xl text-sm font-medium flex items-center justify-between gap-2 transition-colors ${
-            pathname === '/rooms' && !isJoinRoomsActive && !isCreateRoomsActive
-              ? 'bg-[var(--mb-accent-soft)] text-[var(--mb-text-primary)] border border-[var(--mb-accent-control)]/35'
-              : 'text-[var(--mb-text-muted)] hover:text-[var(--mb-text-primary)] hover:bg-[var(--mb-bg-surface)] border border-transparent'
-          }`}
-        >
-          <span className="flex items-center gap-3 min-w-0">
-            <Users
-              className={`w-4 h-4 shrink-0 ${
-                pathname === '/rooms' && !isJoinRoomsActive && !isCreateRoomsActive
-                  ? 'text-[var(--mb-accent-control)]'
-                  : ''
-              }`}
-              aria-hidden="true"
-            />
-            {!compact && <span className="truncate">Active Rooms</span>}
-          </span>
-          {!compact && activeRoomsCount > 0 && <Badge label={activeRoomsCount} variant="neutral" />}
-        </Link>
-
-        <Link
-          to="/rooms?action=join"
-          aria-current={isJoinRoomsActive ? 'page' : undefined}
-          title="Join by Code"
-          className={`min-h-[40px] px-3 py-2 rounded-xl text-sm font-medium flex items-center gap-3 transition-colors ${
-            isJoinRoomsActive
-              ? 'bg-[var(--mb-accent-soft)] text-[var(--mb-text-primary)] border border-[var(--mb-accent-control)]/35'
-              : 'text-[var(--mb-text-muted)] hover:text-[var(--mb-text-primary)] hover:bg-[var(--mb-bg-surface)] border border-transparent'
-          }`}
-        >
-          <Key className="w-4 h-4 shrink-0" aria-hidden="true" />
-          {!compact && <span className="truncate">Join by Code</span>}
-        </Link>
-
-        {isAdmin && (
-          <Link
-            to="/rooms?action=create"
-            aria-current={isCreateRoomsActive ? 'page' : undefined}
-            title="Create Room"
-            className={`min-h-[40px] px-3 py-2 rounded-xl text-sm font-medium flex items-center gap-3 transition-colors ${
-              isCreateRoomsActive
-                ? 'bg-[var(--mb-brand-soft)] text-[var(--mb-text-primary)] border border-[var(--mb-accent-primary)]/35'
-                : 'text-[var(--mb-text-muted)] hover:text-[var(--mb-text-primary)] hover:bg-[var(--mb-bg-surface)] border border-transparent'
-            }`}
-          >
-            <Plus className="w-4 h-4 shrink-0 text-[var(--mb-accent-primary)]" aria-hidden="true" />
-            {!compact && <span className="truncate">Create Room</span>}
-          </Link>
-        )}
-      </div>
-
       {/* Account & Admin Section */}
       <div className="space-y-1">
         {!compact && (
@@ -390,25 +364,17 @@ export const AppShell: React.FC<AppShellProps> = ({
 
         {isAdmin && (
           <Link
-            to="/admin"
-            aria-current={pathname === '/admin' ? 'page' : undefined}
-            title="Admin Dashboard"
-            className={`min-h-[40px] px-3 py-2 rounded-xl text-sm font-medium flex items-center justify-between gap-2 transition-colors ${
-              pathname === '/admin'
+            to="/import-source"
+            aria-current={pathname === '/import-source' ? 'page' : undefined}
+            title="Import Source"
+            className={`min-h-[40px] px-3 py-2 rounded-xl text-sm font-medium flex items-center gap-3 transition-colors ${
+              pathname === '/import-source'
                 ? 'bg-[var(--mb-brand-soft)] text-[var(--mb-text-primary)] border border-[var(--mb-accent-primary)]/35'
                 : 'text-[var(--mb-text-muted)] hover:text-[var(--mb-text-primary)] hover:bg-[var(--mb-bg-surface)] border border-transparent'
             }`}
           >
-            <span className="flex items-center gap-3 min-w-0">
-              <ShieldCheck
-                className={`w-4 h-4 shrink-0 ${pathname === '/admin' ? 'text-[var(--mb-accent-primary)]' : ''}`}
-                aria-hidden="true"
-              />
-              {!compact && <span className="truncate">Admin Dashboard</span>}
-            </span>
-            {!compact && pendingAdminRequestsCount > 0 && (
-              <Badge label={pendingAdminRequestsCount} variant="error" />
-            )}
+            <UploadCloud className="w-4 h-4 shrink-0 text-[var(--mb-accent-primary)]" aria-hidden="true" />
+            {!compact && <span className="truncate">Import Source</span>}
           </Link>
         )}
 
@@ -552,16 +518,16 @@ export const AppShell: React.FC<AppShellProps> = ({
                     variant="neutral"
                   />
                 </div>
-                {isAdmin && pendingAdminRequestsCount > 0 && (
+                {hasTeamAccess && pendingAdminRequestsCount > 0 && (
                   <button
                     type="button"
                     onClick={() => {
                       setNotificationsOpen(false);
-                      navigate('/admin');
+                      navigate('/import-source');
                     }}
                     className="w-full text-left p-2.5 rounded-xl bg-[var(--mb-brand-soft)] border border-[var(--mb-accent-primary)]/30 text-xs text-[var(--mb-text-primary)] hover:opacity-90 transition-opacity"
                   >
-                    <span className="font-semibold">{pendingAdminRequestsCount}</span> active alert(s)
+                    <span className="font-semibold">{pendingAdminRequestsCount}</span> pending request(s)
                   </button>
                 )}
                 <div className="p-2.5 rounded-xl bg-[var(--mb-bg-elevated)] border border-[var(--mb-border-subtle)] text-xs text-[var(--mb-text-muted)] flex items-center justify-between">

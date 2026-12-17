@@ -63,10 +63,15 @@ test('buildShareRoomUrl and copyShareRoomLink generate safe links and handle cli
   assert.match(fail.message, /address bar/i);
 });
 
-test('sanitizeRedirectPath allows safe relative room/dashboard routes and blocks external/unsafe targets', () => {
+test('sanitizeRedirectPath allows safe relative room/app routes and blocks external/unsafe targets', () => {
   assert.equal(sanitizeRedirectPath('/room/AB3D8E'), '/room/AB3D8E');
   assert.equal(sanitizeRedirectPath('/room/room_1?token=leak#secret'), '/room/room_1');
   assert.equal(sanitizeRedirectPath('/dashboard'), '/dashboard');
+  assert.equal(sanitizeRedirectPath('/admin?tab=requests'), '/dashboard');
+  assert.equal(sanitizeRedirectPath('/import-source?tab=upload'), '/import-source');
+  assert.equal(sanitizeRedirectPath('/explore?search=test'), '/explore');
+  assert.equal(sanitizeRedirectPath('/rooms'), '/rooms');
+  assert.equal(sanitizeRedirectPath('/profile'), '/profile');
 
   // Unsafe targets rejected
   assert.equal(sanitizeRedirectPath('https://evil.com/room/AB3D8E'), '/dashboard');
@@ -75,6 +80,7 @@ test('sanitizeRedirectPath allows safe relative room/dashboard routes and blocks
   assert.equal(sanitizeRedirectPath('javascript:alert(1)'), '/dashboard');
   assert.equal(sanitizeRedirectPath('/login'), '/dashboard');
   assert.equal(sanitizeRedirectPath('/register'), '/dashboard');
+  assert.equal(sanitizeRedirectPath('/verify-email'), '/dashboard');
   assert.equal(sanitizeRedirectPath('/room/bad path!\n'), '/dashboard');
   assert.equal(sanitizeRedirectPath('', ''), '');
 });

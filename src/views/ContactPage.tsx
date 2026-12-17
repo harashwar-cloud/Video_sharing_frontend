@@ -4,7 +4,6 @@ import {
   Mail,
   MessageSquare,
   AlertCircle,
-  Info,
   Copy,
   Check,
   Send,
@@ -155,7 +154,7 @@ export const ContactPage: React.FC = () => {
       message: values.message.trim(),
     });
     setLiveAnnouncement(
-      'Form validated. Note that backend message delivery is not yet connected, so no message was sent over the network.'
+      'Your inquiry details have been validated and prepared. Use Copy Message Details or Open in Email Client to send.'
     );
   };
 
@@ -298,29 +297,6 @@ export const ContactPage: React.FC = () => {
               </p>
             </div>
 
-            {/* Honest Backend Integration Disclosure */}
-            <div
-              role="note"
-              className="p-4 rounded-xl bg-blue-500/10 border border-blue-500/25 flex items-start gap-3 text-xs text-[var(--mb-text-secondary)] leading-relaxed"
-            >
-              <Info className="w-4 h-4 text-blue-500 shrink-0 mt-0.5" aria-hidden="true" />
-              <div>
-                <p className="font-semibold text-[var(--mb-accent-control)] mb-1">
-                  Backend Delivery Configuration Notice
-                </p>
-                <p>
-                  This contact form performs full client-side validation. Because the current
-                  Movbee backend API does not yet expose a{' '}
-                  <code className="font-mono text-[var(--mb-text-primary)] bg-[var(--mb-bg-elevated)] px-1 py-0.5 rounded">
-                    POST /api/contact
-                  </code>{' '}
-                  endpoint, submitting this form validates and prepares your inquiry locally instead
-                  of sending an email automatically. Connect a backend endpoint or serverless form
-                  handler before going live.
-                </p>
-              </div>
-            </div>
-
             {/* Centralized polite live region for validation announcements */}
             <div aria-live="polite" className="visually-hidden">
               {liveAnnouncement}
@@ -328,14 +304,14 @@ export const ContactPage: React.FC = () => {
 
             {validatedSubmission ? (
               <div className="space-y-6">
-                <div className="p-5 rounded-2xl bg-[var(--mb-status-warning-bg)] border border-[var(--mb-status-warning-border)] space-y-2">
-                  <h3 className="text-base font-bold text-[var(--mb-status-warning)]">
-                    Inquiry Validated — Backend Integration Required to Send
+                <div className="p-5 rounded-2xl bg-[var(--mb-status-success-bg)] border border-[var(--mb-status-success-border)] space-y-2">
+                  <h3 className="text-base font-bold text-[var(--mb-status-success)]">
+                    Inquiry Ready to Send
                   </h3>
                   <p className="text-sm text-[var(--mb-text-secondary)] leading-relaxed">
-                    Your input passed all validation checks, and no message was transmitted because
-                    a contact delivery endpoint is not yet connected. You can copy your prepared
-                    message below{supportConfigured ? ' or email us directly using the address on this page.' : '.'}
+                    Your inquiry is validated and formatted below. Click{' '}
+                    {supportConfigured ? 'Open in Email Client or Copy Message Details' : 'Copy Message Details'}{' '}
+                    to share it with Movbee support.
                   </p>
                 </div>
 

@@ -21,6 +21,7 @@ import {
   type DrivePlaybackQuality,
   type PlaybackTelemetrySnapshot,
 } from '../utils/googleDriveHelpers';
+import { estimateCalibratedTargetTime } from '../utils/playbackSyncHelpers';
 
 /**
  * videoSource controls all loading/buffering overlay behavior:
@@ -53,6 +54,8 @@ export interface AudioTrackInfo {
 interface VideoPlayerProps {
   videoUrl: string;
   isAdmin: boolean;
+  isHeartbeatEmitter?: boolean;
+  clockOffsetMs?: number;
   currentUsername?: string;
   /** Source type — determines loading/buffering behavior */
   videoSource?: VideoSource;
@@ -94,6 +97,7 @@ interface VideoPlayerProps {
     currentTime: number;
     playbackRate?: number;
     updatedAt: number;
+    syncSeq?: number;
     sender?: string;
     targetUsername?: string;
   };
@@ -102,6 +106,8 @@ interface VideoPlayerProps {
 export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   videoUrl,
   isAdmin,
+  isHeartbeatEmitter,
+  clockOffsetMs = 0,
   currentUsername = '',
   videoSource = 'remote',
   crossOrigin,
@@ -159,6 +165,10 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const loadStartMsRef = useRef<number>(Date.now());
   const bufferingStartedMsRef = useRef<number | null>(null);
   const seekStartedMsRef = useRef<number | null>(null);
+  const clockOffsetMsRef = useRef<number>(Number(clockOffsetMs || 0));
+  clockOffsetMsRef.current = Number(clockOffsetMs || 0);
+  const lastManualSeekRef = useRef<{ time: number; at: number } | null>(null);
+  const emitHeartbeat = isHeartbeatEmitter ?? isAdmin;
   const [telemetry, setTelemetry] = useState<PlaybackTelemetrySnapshot>({
     provider: videoSource,
     deliveryMethod: initialPlaybackMethod || (videoSource === 'local' ? 'local_blob' : 'stream'),
@@ -489,13 +499,19 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         }
       }
 
-      const targetRate = Number(state.playbackRate || 1.0);
-      let targetTime = state.currentTime;
+      const {
+        targetTime,
+        latencyMs,
+        rate: targetRate,
+      } = estimateCalibratedTargetTime({
+        currentTime: state.currentTime,
+        playing: state.playing,
+        updatedAtMs: state.updatedAt,
+        clockOffsetMs: clockOffsetMsRef.current,
+        playbackRate: state.playbackRate,
+      });
       if (state.playing) {
-        const timeElapsed = (Math.max(0, Date.now() - state.updatedAt) / 1000) * targetRate;
-        targetTime += timeElapsed;
-        const latency = Math.round(Math.max(0, Date.now() - state.updatedAt));
-        setLatencyText(`${latency > 0 ? latency : 5}ms`);
+        setLatencyText(`${latencyMs > 0 ? latencyMs : 5}ms`);
       } else {
         setLatencyText('Synced');
       }
@@ -564,9 +580,9 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     applySyncStateToVideo(syncState);
   }, [syncState, applySyncStateToVideo]);
 
-  // Host sends lightweight live timestamp heartbeats while active so late joiners jump straight to current time
+  // Single active controller sends lightweight live timestamp heartbeats while playing
   useEffect(() => {
-    if (!isAdmin) return;
+    if (!emitHeartbeat) return;
     const interval = setInterval(() => {
       const video = videoRef.current;
       if (!video || video.readyState < 1) return;
@@ -576,19 +592,21 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       });
     }, 4000);
     return () => clearInterval(interval);
-  }, [isAdmin, onPlaybackChange]);
+  }, [emitHeartbeat, onPlaybackChange]);
 
-  // Periodic tiered drift check for viewers
+  // Periodic tiered drift check for viewers using server-calibrated clock offset
   useEffect(() => {
     if (isAdmin) return;
     const interval = setInterval(() => {
       const video = videoRef.current;
       if (!video || !syncState) return;
-      const targetRate = Number(syncState.playbackRate || 1.0);
-      let expectedTime = syncState.currentTime;
-      if (syncState.playing) {
-        expectedTime += ((Date.now() - syncState.updatedAt) / 1000) * targetRate;
-      }
+      const { targetTime: expectedTime, rate: targetRate } = estimateCalibratedTargetTime({
+        currentTime: syncState.currentTime,
+        playing: syncState.playing,
+        updatedAtMs: syncState.updatedAt,
+        clockOffsetMs: clockOffsetMsRef.current,
+        playbackRate: syncState.playbackRate,
+      });
       const adj = computeSyncAdjustment(video.currentTime, expectedTime, syncState.playing);
       if (adj.type === 'seek' && syncState.playing) {
         isSyncingRef.current = true;
@@ -614,8 +632,13 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       .then(() => {
         setShowSyncOverlay(false);
         if (syncState) {
-          let targetTime = syncState.currentTime;
-          if (syncState.playing) targetTime += (Date.now() - syncState.updatedAt) / 1000;
+          const { targetTime } = estimateCalibratedTargetTime({
+            currentTime: syncState.currentTime,
+            playing: syncState.playing,
+            updatedAtMs: syncState.updatedAt,
+            clockOffsetMs: clockOffsetMsRef.current,
+            playbackRate: syncState.playbackRate,
+          });
           video.currentTime = Math.min(targetTime, video.duration || targetTime);
         }
       })
@@ -747,9 +770,16 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     }
   };
 
+  const lastEndedEmitMsRef = useRef<number>(0);
+
   const handleEnded = () => {
     setIsPlaying(false);
     const t = videoRef.current?.duration || currentTime;
+    const nowPerf = performance.now();
+    if (nowPerf - lastEndedEmitMsRef.current < 500) {
+      return;
+    }
+    lastEndedEmitMsRef.current = nowPerf;
     onPlaybackEnded?.(t);
     if (isAdmin && !isSyncingRef.current) {
       onPlaybackChange?.('VIDEO_ENDED', t, { playbackRate });
@@ -768,7 +798,12 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     if (isLocal || !syncStateRef.current?.playing || video.readyState >= 3) {
       clearBufferingIndicators();
     }
-    if (isAdmin && !isSyncingRef.current) {
+    const recentManual = lastManualSeekRef.current;
+    const isDuplicateSeek =
+      recentManual !== null &&
+      performance.now() - recentManual.at < 350 &&
+      Math.abs(video.currentTime - recentManual.time) < 0.35;
+    if (isAdmin && !isSyncingRef.current && !isDuplicateSeek) {
       onPlaybackChange?.('SEEK', video.currentTime, { playbackRate });
     }
   };
@@ -916,6 +951,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     const seekTarget = parseFloat(e.target.value);
     isSyncingRef.current = true;
     seekStartedMsRef.current = Date.now();
+    lastManualSeekRef.current = { time: seekTarget, at: performance.now() };
     videoRef.current.currentTime = seekTarget;
     setCurrentTime(seekTarget);
     onPlaybackChange?.('SEEK', seekTarget, { playbackRate });
@@ -961,12 +997,16 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       } else if (key === 'arrowleft' && isAdmin && videoRef.current) {
         e.preventDefault();
         const t = Math.max(0, videoRef.current.currentTime - 5);
+        lastManualSeekRef.current = { time: t, at: performance.now() };
         videoRef.current.currentTime = t;
+        setCurrentTime(t);
         onPlaybackChange?.('SEEK', t, { playbackRate });
       } else if (key === 'arrowright' && isAdmin && videoRef.current) {
         e.preventDefault();
         const t = Math.min(videoRef.current.duration || currentTime + 5, videoRef.current.currentTime + 5);
+        lastManualSeekRef.current = { time: t, at: performance.now() };
         videoRef.current.currentTime = t;
+        setCurrentTime(t);
         onPlaybackChange?.('SEEK', t, { playbackRate });
       } else if (key === 'arrowup' && videoRef.current) {
         e.preventDefault();
@@ -1033,6 +1073,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
           src={videoUrl}
           crossOrigin={crossOrigin}
           className={`w-full h-full object-contain ${!isAdmin ? 'pointer-events-none' : ''}`}
+          onClick={togglePlay}
           onLoadedMetadata={handleLoadedMetadata}
           onPlay={handlePlay}
           onPause={handlePause}

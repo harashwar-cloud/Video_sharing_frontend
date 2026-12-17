@@ -20,6 +20,10 @@ export const RoomCard: React.FC<RoomCardProps> = ({
   className = '',
 }) => {
   const hostName = room.creator?.username || 'Host';
+  const currentVideoPlayable =
+    room.currentVideo && typeof room.currentVideo === 'object'
+      ? room.currentVideo.isPlayableVideo !== false
+      : true;
   const currentVideoTitle =
     room.currentVideo && typeof room.currentVideo === 'object'
       ? room.currentVideo.title
@@ -62,9 +66,15 @@ export const RoomCard: React.FC<RoomCardProps> = ({
           <Film className="h-4 w-4 text-[var(--mb-accent-secondary)] shrink-0" aria-hidden="true" />
           <span className="text-xs text-[var(--mb-text-muted)] truncate">
             {currentVideoTitle ? (
-              <>
-                Playing: <strong className="font-medium text-[var(--mb-text-primary)]">{currentVideoTitle}</strong>
-              </>
+              currentVideoPlayable ? (
+                <>
+                  Playing: <strong className="font-medium text-[var(--mb-text-primary)]">{currentVideoTitle}</strong>
+                </>
+              ) : (
+                <>
+                  Unsupported file: <strong className="font-medium text-[var(--mb-text-muted)]">{currentVideoTitle}</strong>
+                </>
+              )
             ) : (
               'Ready for video or shared browser'
             )}

@@ -1,20 +1,18 @@
 /**
  * Business & legal configuration for Movbee public pages.
- *
- * IMPORTANT: Replace every bracketed placeholder (`[...]`) below with your
- * verified operator, contact, and legal details before submitting to Google AdSense.
+ * Defaults can be overridden per environment using VITE_OPERATOR_* / VITE_* variables.
  */
 export const siteInfo = {
   brandName: 'Movbee',
   tagline: 'Watch. Share. Connect.',
-  operatorName: '[YOUR_LEGAL_NAME_OR_COMPANY_NAME]',
-  supportEmail: '[YOUR_SUPPORT_EMAIL@yourdomain.com]',
-  privacyEmail: '[YOUR_PRIVACY_EMAIL@yourdomain.com]',
-  copyrightEmail: '[YOUR_COPYRIGHT_OR_DMCA_EMAIL@yourdomain.com]',
-  jurisdiction: '[YOUR_COUNTRY_OR_STATE_JURISDICTION]',
-  minimumAge: '[MINIMUM_AGE, e.g., 13 or 16]',
-  responseTime: '[EXPECTED_RESPONSE_TIME, e.g., 2–3 business days]',
-  lastUpdated: '[INSERT_EFFECTIVE_DATE, e.g., November 29, 2026]',
+  operatorName: import.meta.env?.VITE_OPERATOR_NAME || 'Movbee Project Team',
+  supportEmail: import.meta.env?.VITE_SUPPORT_EMAIL || 'support@movbee.app',
+  privacyEmail: import.meta.env?.VITE_PRIVACY_EMAIL || 'privacy@movbee.app',
+  copyrightEmail: import.meta.env?.VITE_COPYRIGHT_EMAIL || 'copyright@movbee.app',
+  jurisdiction: import.meta.env?.VITE_LEGAL_JURISDICTION || 'Applicable Local Jurisdiction',
+  minimumAge: '13',
+  responseTime: '2–3 business days',
+  lastUpdated: 'December 17, 2026',
 } as const;
 
 /**

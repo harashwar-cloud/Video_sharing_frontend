@@ -1,5 +1,5 @@
-import React, { useEffect, useState, useRef, useCallback } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import React, { Suspense, lazy, useEffect, useState, useRef, useCallback } from 'react';
+import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Tv, Users, Send, Image, Smile, MapPin, BarChart2, MessageSquare,
@@ -45,9 +45,13 @@ import {
 import { api, getRole, getUsername } from '../services/api';
 import { RoomSocketClient } from '../services/websocket';
 import { VideoPlayer } from '../components/VideoPlayer';
-import { SharedBrowser } from '../components/SharedBrowser';
+const SharedBrowser = lazy(() =>
+  import('../components/SharedBrowser').then((m) => ({ default: m.SharedBrowser }))
+);
 import { RoomStatusBar } from '../components/room/RoomStatusBar';
-import { LiveRoomMap } from '../components/room/LiveRoomMap';
+const LiveRoomMap = lazy(() =>
+  import('../components/room/LiveRoomMap').then((m) => ({ default: m.LiveRoomMap }))
+);
 import { ParticipantDetailsSlider } from '../components/room/ParticipantDetailsSlider';
 import {
   buildShareRoomUrl,
@@ -58,6 +62,10 @@ import {
   normalizeRoomCode,
   RoomJoinCoordinator,
 } from '../utils/roomAccess.ts';
+import {
+  shouldAcceptSyncSequence,
+  shouldPreserveSelectedLocalVideo,
+} from '../utils/playbackSyncHelpers.ts';
 import { GoogleDriveBrowser } from '../components/media/GoogleDriveBrowser';
 import {
   GoogleDrivePlaybackProvider,
@@ -103,6 +111,7 @@ interface VerificationDetails {
 export const Room: React.FC = () => {
   const { code } = useParams<{ code: string }>();
   const navigate = useNavigate();
+  const location = useLocation();
   const roomCode = normalizeRoomCode(code);
   const { resolvedMode, toggleMode } = useMovbeeTheme();
   const showToast = useToast();
@@ -118,6 +127,7 @@ export const Room: React.FC = () => {
   const videoFileInputRef = useRef<HTMLInputElement>(null);
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const localVideoObjectUrlRef = useRef<string | null>(null);
+  const selectedLocalVideoKeyRef = useRef<string | null>(null);
   const lastSentLocRef = useRef<{ lat: number; lng: number; sentAt: number } | null>(null);
   const geoWatchIdRef = useRef<number | null>(null);
   const geoHeartbeatRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -157,6 +167,8 @@ export const Room: React.FC = () => {
   const [removingMemberUsername, setRemovingMemberUsername] = useState<string | null>(null);
 
   // Real-time synchronization state
+  const [clockOffsetMs, setClockOffsetMs] = useState<number>(0);
+  const [roomEnded, setRoomEnded] = useState<boolean>(false);
   const [syncState, setSyncState] = useState<{
     action:
       | 'PLAY'
@@ -172,9 +184,13 @@ export const Room: React.FC = () => {
     currentTime: number;
     playbackRate?: number;
     updatedAt: number;
+    syncSeq?: number;
+    controllerUsername?: string;
     sender?: string;
     targetUsername?: string;
   } | undefined>(undefined);
+  const activeControllerUsername =
+    syncState?.controllerUsername || room?.playbackState?.controllerUsername || room?.creator?.username || '';
 
   // Analytics state
   const [analytics, setAnalytics] = useState<any>({
@@ -185,14 +201,14 @@ export const Room: React.FC = () => {
   });
 
   // UI state
-  const [activeTab, setActiveTab] = useState<'chat' | 'members' | 'analytics'>('chat');
-  const [roomViewMode, setRoomViewMode] = useState<'watch' | 'map'>('watch');
+  const [activeTab, setActiveTab] = useState<'chat' | 'members' | 'analytics' | 'map'>('chat');
   const [workspaceMode, setWorkspaceMode] = useState<'video' | 'browser' | 'youtube'>('video');
   const [browserFocusMode, setBrowserFocusMode] = useState(false);
   const [roomJoined, setRoomJoined] = useState(false);
   const [joinPhase, setJoinPhase] = useState<'loading' | 'password_required' | 'not_found' | 'ended' | 'error' | 'joined'>('loading');
   const [roomPasswordInput, setRoomPasswordInput] = useState('');
   const [roomPasswordError, setRoomPasswordError] = useState('');
+  const generatedRoomPassword = (location.state as { generatedRoomPassword?: string } | null)?.generatedRoomPassword;
   const [isSubmittingPassword, setIsSubmittingPassword] = useState(false);
   const [joinErrorMessage, setJoinErrorMessage] = useState('');
   const [copied, setCopied] = useState(false);
@@ -258,8 +274,23 @@ export const Room: React.FC = () => {
   const [isWaitingForViewers, setIsWaitingForViewers] = useState(false);
   const viewerWaitTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Reset local video state when video changes
+  // Reset local video state when switching to a genuinely different video
   useEffect(() => {
+    const activeVideoKey = room?.currentVideo?.id
+      ? String(room.currentVideo.id)
+      : room?.currentVideo?.driveFileId
+        ? String(room.currentVideo.driveFileId)
+        : '';
+    if (
+      shouldPreserveSelectedLocalVideo(
+        selectedLocalVideoKeyRef.current,
+        activeVideoKey,
+        Boolean(localVideoObjectUrlRef.current)
+      )
+    ) {
+      return;
+    }
+    selectedLocalVideoKeyRef.current = null;
     setVerificationStatus('unselected');
     setVerificationDetails(null);
     setSelectedFileName('');
@@ -352,7 +383,7 @@ export const Room: React.FC = () => {
   const [locationPermissionState, setLocationPermissionState] = useState<
     'idle' | 'requesting' | 'active' | 'denied' | 'unsupported'
   >('idle');
-  const [locationError, setLocationError] = useState<string | null>(null);
+  const [, setLocationError] = useState<string | null>(null);
 
   const selectedParticipantMember = selectedParticipantUsername
     ? roomMembers.find((m) => m.username === selectedParticipantUsername) || null
@@ -552,7 +583,11 @@ export const Room: React.FC = () => {
   };
 
   // Fetch initial room info and chat logs strictly after HTTP join succeeds
-  const loadRoomInfo = async (submittedPassword?: string, isMountedCheck?: () => boolean) => {
+  const loadRoomInfo = async (
+    submittedPassword?: string,
+    isMountedCheck?: () => boolean,
+    options?: { silent?: boolean }
+  ) => {
     if (!roomCode) {
       setRoomJoined(false);
       setJoinPhase('not_found');
@@ -560,10 +595,11 @@ export const Room: React.FC = () => {
       return;
     }
 
+    const silentRefresh = Boolean(options?.silent && roomJoined);
     if (submittedPassword !== undefined) {
       setIsSubmittingPassword(true);
       setRoomPasswordError('');
-    } else {
+    } else if (!silentRefresh) {
       setJoinPhase('loading');
       setJoinErrorMessage('');
     }
@@ -571,7 +607,8 @@ export const Room: React.FC = () => {
     try {
       // Ensure MongoDB membership is recorded on backend BEFORE protected queries & WebSockets.
       // Creator bypasses room password via creatorId on POST /join; recent Dashboard form joins verify via GET /rooms/{code}.
-      const useRecentJoinCheck = submittedPassword === undefined && isRoomJustJoined(roomCode);
+      const useRecentJoinCheck =
+        submittedPassword === undefined && (isRoomJustJoined(roomCode) || silentRefresh);
       const joinedRoom = await joinCoordinatorRef.current.join(
         roomCode,
         submittedPassword,
@@ -583,6 +620,7 @@ export const Room: React.FC = () => {
       clearRoomJustJoined(roomCode);
 
       setRoom(joinedRoom);
+      setRoomEnded(false);
       setRoomPasswordInput('');
       setRoomPasswordError('');
       setJoinErrorMessage('');
@@ -608,6 +646,9 @@ export const Room: React.FC = () => {
       }
       const pbState = (joinedRoom as any)?.playbackState;
       if (pbState && typeof pbState.currentTime === 'number') {
+        if (typeof pbState.serverTimestamp === 'number' && pbState.serverTimestamp > 0) {
+          setClockOffsetMs(Math.round(pbState.serverTimestamp - Date.now()));
+        }
         const parsedUpdatedAt =
           typeof pbState.serverTimestamp === 'number'
             ? pbState.serverTimestamp
@@ -620,6 +661,9 @@ export const Room: React.FC = () => {
           currentTime: Number(pbState.currentTime || 0),
           playbackRate: Number(pbState.playbackRate || 1),
           updatedAt: Number.isFinite(parsedUpdatedAt) ? parsedUpdatedAt : Date.now(),
+          syncSeq: typeof pbState.syncSeq === 'number' ? pbState.syncSeq : 0,
+          controllerUsername:
+            typeof pbState.controllerUsername === 'string' ? pbState.controllerUsername : undefined,
         });
       }
       if (statsResult.status === 'fulfilled') {
@@ -632,6 +676,7 @@ export const Room: React.FC = () => {
             currentTime: 0.0,
             playbackRate: 1,
             updatedAt: Date.now(),
+            syncSeq: 0,
           });
         }
       }
@@ -690,7 +735,8 @@ export const Room: React.FC = () => {
     }
     setRoom(null);
     setRoomJoined(false);
-    setRoomViewMode('watch');
+    setRoomEnded(false);
+    selectedLocalVideoKeyRef.current = null;
     setRoomPasswordInput('');
     setRoomPasswordError('');
     setViewerLocations({});
@@ -723,7 +769,11 @@ export const Room: React.FC = () => {
     socketClient.connect({
       onConnect: () => {
         console.log('WS Connection complete');
+        setClockOffsetMs(socketClient.getClockOffsetMs());
         socketClient.sendSyncRequest();
+      },
+      onClockOffsetChange: (offsetMs) => {
+        setClockOffsetMs(offsetMs);
       },
       onDisconnect: () => { console.log('WS Disconnected'); },
       onSync: (msg) => {
@@ -735,6 +785,9 @@ export const Room: React.FC = () => {
           }
           return;
         }
+        if (msg.action === 'TIME_HEARTBEAT') {
+          return;
+        }
         if (msg.action === 'CHANGE_VIDEO' || msg.action === 'VIDEO_SELECTED') {
           api.getRoomDetails(roomCode).then(setRoom).catch(() => {});
           setSyncState({
@@ -743,6 +796,13 @@ export const Room: React.FC = () => {
             currentTime: Number(msg.currentTime || 0),
             playbackRate: Number(msg.playbackRate || 1),
             updatedAt: Number(msg.serverTimestamp || Date.now()),
+            syncSeq: typeof msg.syncSeq === 'number' ? msg.syncSeq : undefined,
+            controllerUsername:
+              typeof msg.controllerUsername === 'string'
+                ? msg.controllerUsername
+                : typeof msg.sender === 'string'
+                  ? msg.sender
+                  : undefined,
           });
           return;
         }
@@ -758,6 +818,10 @@ export const Room: React.FC = () => {
           return;
         }
         setSyncState((prev) => {
+          const incomingSeq = typeof msg.syncSeq === 'number' ? msg.syncSeq : undefined;
+          if (!shouldAcceptSyncSequence(prev?.syncSeq, incomingSeq, msg.action)) {
+            return prev;
+          }
           let playing: boolean;
           if (msg.action === 'PLAY') playing = true;
           else if (
@@ -773,6 +837,13 @@ export const Room: React.FC = () => {
             playing = prev?.playing ?? false;
           }
 
+          const nextCtrl =
+            typeof msg.controllerUsername === 'string'
+              ? msg.controllerUsername
+              : msg.isController && typeof msg.sender === 'string'
+                ? msg.sender
+                : prev?.controllerUsername;
+
           return {
             action: msg.action === 'PLAYBACK_ERROR' ? 'ERROR' : msg.action,
             playing,
@@ -780,6 +851,8 @@ export const Room: React.FC = () => {
             playbackRate:
               typeof msg.playbackRate === 'number' ? msg.playbackRate : (prev?.playbackRate ?? 1),
             updatedAt: Number(msg.serverTimestamp || Date.now()),
+            syncSeq: incomingSeq ?? prev?.syncSeq,
+            controllerUsername: nextCtrl,
             sender: typeof msg.sender === 'string' ? msg.sender : undefined,
             targetUsername: typeof msg.targetUsername === 'string' ? msg.targetUsername : undefined,
           };
@@ -830,14 +903,19 @@ export const Room: React.FC = () => {
           }
         }
         if (evt.type === 'ROOM_ENDED') {
+          setRoomEnded(true);
           locationSharingRef.current = false;
           stopGeolocationTracking();
           setLocationSharingEnabled(false);
           setViewerLocations({});
+          setSyncState((prev) =>
+            prev ? { ...prev, action: 'PAUSE', playing: false, updatedAt: Date.now() } : prev
+          );
           setPermissionNotice({
             tone: 'info',
             message: evt.message || 'This room session was ended by the host.',
           });
+          socketClientRef.current?.disconnect();
         }
       },
       onPermissions: (evt) => {
@@ -910,13 +988,15 @@ export const Room: React.FC = () => {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [roomCode, roomJoined]);
 
-  // Poll Analytics strictly after room join succeeds
+  // Poll Analytics strictly after room join succeeds and halt immediately once the room ends
   useEffect(() => {
-    if (!roomJoined) return;
+    if (!roomJoined || roomEnded || joinPhase !== 'joined') return;
+    let active = true;
     const fetchStats = async () => {
-      if (typeof document !== 'undefined' && document.hidden) return;
+      if (!active || (typeof document !== 'undefined' && document.hidden)) return;
       try {
         const stats = await api.getAnalytics(roomCode);
+        if (!active) return;
         setAnalytics((prev: any) => {
           if (
             prev &&
@@ -930,11 +1010,18 @@ export const Room: React.FC = () => {
           }
           return stats;
         });
-      } catch { /* silent */ }
+      } catch (err: any) {
+        if (err?.status === 404 || err?.status === 410) {
+          setRoomEnded(true);
+        }
+      }
     };
     const interval = setInterval(fetchStats, 5000);
-    return () => clearInterval(interval);
-  }, [roomCode, roomJoined]);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
+  }, [roomCode, roomJoined, roomEnded, joinPhase]);
 
   // Auto-scroll chat
   useEffect(() => {
@@ -1042,7 +1129,7 @@ export const Room: React.FC = () => {
       await api.changeVideo(roomCode, videoId);
       socketClientRef.current?.sendPlaybackSync('CHANGE_VIDEO', 0, videoId);
       setShowVideoModal(false);
-      await loadRoomInfo();
+      await loadRoomInfo(undefined, undefined, { silent: true });
 
       // Automatically trigger local file selection ONLY for local verified files
       if (hasRoomFullAccess && selectedItem?.source === 'local') {
@@ -1126,7 +1213,7 @@ export const Room: React.FC = () => {
 
   const handleLocateParticipantOnMap = (targetUsername: string) => {
     setSelectedParticipantUsername(targetUsername);
-    setRoomViewMode('map');
+    setActiveTab('map');
     setMapFocusUsername(targetUsername);
     setMapFocusNonce((n) => n + 1);
   };
@@ -1236,6 +1323,7 @@ export const Room: React.FC = () => {
     } catch {
       // Proceed back to dashboard even if session was already terminated
     } finally {
+      socketClientRef.current?.disconnect();
       setEndingSession(false);
       setShowEndSessionConfirm(false);
       navigate('/dashboard');
@@ -1366,10 +1454,14 @@ export const Room: React.FC = () => {
       console.log("[Host Local File Selection] Registered local video metadata on server:", localVideo);
 
       // Change video for the room to this localVideo ID and send CHANGE_VIDEO broadcast
-      await api.changeVideo(roomCode, localVideo.id);
+      const updatedRoom = await api.changeVideo(roomCode, localVideo.id);
+      selectedLocalVideoKeyRef.current = String(localVideo.id);
       socketClientRef.current?.sendPlaybackSync('CHANGE_VIDEO', 0, localVideo.id);
 
       // Set host's local video state directly as 'correct' and bypass verification checks
+      if (localVideoObjectUrlRef.current) {
+        URL.revokeObjectURL(localVideoObjectUrlRef.current);
+      }
       const objUrl = URL.createObjectURL(file);
       localVideoObjectUrlRef.current = objUrl;
       setLocalVideoUrl(objUrl);
@@ -1387,14 +1479,15 @@ export const Room: React.FC = () => {
       });
       setVerificationStatus('correct');
       setSelectedFileName(file.name);
+      setRoom(updatedRoom);
 
       // Send viewer ready status to unlock start playback
       socketClientRef.current?.sendViewerReady(10.0);
 
-      // Close modal and reset view
+      // Close modal and reset view without unmounting the room or wiping localVideoUrl
       setShowVideoModal(false);
       setVideoModalView('options');
-      loadRoomInfo();
+      await loadRoomInfo(undefined, undefined, { silent: true });
     } catch (err: any) {
       console.error("[Host Local File Selection] Error processing host local file:", err);
       alert("Failed to parse local video metadata. Please verify the file is a valid video file.");
@@ -1456,6 +1549,7 @@ export const Room: React.FC = () => {
     // Bypass verification for Admin/Host
     if (isAdmin) {
       console.log("[Admin Local File Selection] Skipping verification checks for Admin. Directly selecting video.");
+      selectedLocalVideoKeyRef.current = String(vid.id);
       const objUrl = URL.createObjectURL(file);
       localVideoObjectUrlRef.current = objUrl;
       setLocalVideoUrl(objUrl);
@@ -1550,12 +1644,14 @@ export const Room: React.FC = () => {
       }
 
       if (verified) {
+        selectedLocalVideoKeyRef.current = String(vid.id);
         const objUrl = URL.createObjectURL(file);
         localVideoObjectUrlRef.current = objUrl;
         setLocalVideoUrl(objUrl);
         setVerificationStatus('correct');
         socketClientRef.current?.sendViewerReady(10.0);
       } else {
+        selectedLocalVideoKeyRef.current = null;
         setVerificationStatus('wrong');
         socketClientRef.current?.sendViewerReady(0.0);
       }
@@ -1704,6 +1800,8 @@ export const Room: React.FC = () => {
               videoUrl={drivePlayback.mediaUrl}
               crossOrigin={drivePlayback.requiresCredentialsCookie ? 'use-credentials' : undefined}
               isAdmin={hasRoomFullAccess}
+              isHeartbeatEmitter={hasRoomFullAccess && (!activeControllerUsername || activeControllerUsername === username)}
+              clockOffsetMs={clockOffsetMs}
               currentUsername={username}
               videoSource="drive"
               isPlayDisabled={!hasRoomFullAccess}
@@ -1717,9 +1815,6 @@ export const Room: React.FC = () => {
               onQualityChange={(qualityLabel) =>
                 handlePlaybackChange('QUALITY_CHANGED', 0, { quality: qualityLabel })
               }
-              onPlaybackEnded={(t) => {
-                if (hasRoomFullAccess) handlePlaybackChange('VIDEO_ENDED', t);
-              }}
               onPlaybackChange={handlePlaybackChange}
               syncState={syncState}
             />
@@ -1768,12 +1863,11 @@ export const Room: React.FC = () => {
             videoUrl={uploadUrl}
             crossOrigin="use-credentials"
             isAdmin={hasRoomFullAccess}
+            isHeartbeatEmitter={hasRoomFullAccess && (!activeControllerUsername || activeControllerUsername === username)}
+            clockOffsetMs={clockOffsetMs}
             currentUsername={username}
             videoSource="remote"
             isPlayDisabled={!hasRoomFullAccess}
-            onPlaybackEnded={(t) => {
-              if (hasRoomFullAccess) handlePlaybackChange('VIDEO_ENDED', t);
-            }}
             onPlaybackChange={handlePlaybackChange}
             syncState={syncState}
           />
@@ -1814,6 +1908,8 @@ export const Room: React.FC = () => {
               <VideoPlayer
                 videoUrl={localVideoUrl}
                 isAdmin={hasRoomFullAccess}
+                isHeartbeatEmitter={hasRoomFullAccess && (!activeControllerUsername || activeControllerUsername === username)}
+                clockOffsetMs={clockOffsetMs}
                 currentUsername={username}
                 videoSource={
                   vid?.source === 'local'
@@ -2485,6 +2581,21 @@ export const Room: React.FC = () => {
                     {shareFeedback.message}
                   </span>
                 )}
+                {generatedRoomPassword && (
+                  <span className="inline-flex items-center gap-2 rounded-lg border border-amber-400/30 bg-amber-400/10 px-2.5 py-1 text-xs text-amber-300">
+                    Password: <code className="font-mono font-bold">{generatedRoomPassword}</code>
+                    <button
+                      type="button"
+                      className="font-semibold underline underline-offset-2"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(generatedRoomPassword);
+                        showToast({ body: 'Room password copied', uniqueID: 'room-password-copy' });
+                      }}
+                    >
+                      Copy
+                    </button>
+                  </span>
+                )}
               </div>
             </div>
           </div>
@@ -2554,13 +2665,7 @@ export const Room: React.FC = () => {
 
       {!isBrowserFocus && roomJoined && (
         <RoomStatusBar
-          roomViewMode={roomViewMode}
-          onChangeRoomViewMode={setRoomViewMode}
           statusCounts={roomStatusCounts}
-          locationSharingEnabled={locationSharingEnabled}
-          locationPermissionState={locationPermissionState}
-          locationError={locationError}
-          onToggleLocationSharing={handleToggleLocationSharing}
           onOpenParticipantsList={() => setActiveTab('members')}
         />
       )}
@@ -2572,28 +2677,10 @@ export const Room: React.FC = () => {
           className={
             isBrowserFocus
               ? 'flex-1 min-h-0 p-0 flex flex-col overflow-hidden'
-              : roomViewMode === 'map'
-                ? 'flex-1 min-h-[420px] p-0 flex flex-col overflow-hidden'
-                : 'flex-1 min-h-0 p-4 sm:p-6 flex flex-col gap-5 overflow-y-auto'
+              : 'flex-1 min-h-0 p-4 sm:p-6 flex flex-col gap-5 overflow-y-auto'
           }
         >
-          {roomViewMode === 'map' && !isBrowserFocus ? (
-            <LiveRoomMap
-              roomCode={roomCode}
-              locations={Object.values(viewerLocations)}
-              members={roomMembers}
-              currentUsername={username}
-              selectedUsername={selectedParticipantUsername}
-              focusUsername={mapFocusUsername}
-              focusNonce={mapFocusNonce}
-              locationSharingEnabled={locationSharingEnabled}
-              isRequestingLocation={locationPermissionState === 'requesting'}
-              onSelectParticipant={(uname) => setSelectedParticipantUsername(uname)}
-              onToggleLocationSharing={handleToggleLocationSharing}
-              onOpenMembersSidebar={() => setActiveTab('members')}
-            />
-          ) : (
-            <>
+          <>
               {!isBrowserFocus && (
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <SegmentedControl
@@ -2628,25 +2715,32 @@ export const Room: React.FC = () => {
               <div className={workspaceMode !== 'video' ? 'mb-media-stage flex-1 flex flex-col min-h-0' : undefined}>
                 {workspaceMode === 'video' ? (
                   renderVideoArea()
-                ) : roomJoined ? (
-                  <SharedBrowser
-                    key={workspaceMode === 'youtube' ? 'youtube-workspace' : 'shared-browser-workspace'}
-                    roomCode={roomCode}
-                    username={username}
-                    hostUsername={room?.creator?.username || ''}
-                    participants={participants}
-                    hasRoomFullAccess={hasRoomFullAccess}
-                    sessionScope={workspaceMode === 'youtube' ? 'youtube' : 'shared'}
-                    onCloseSession={
-                      workspaceMode === 'youtube' ? () => setWorkspaceMode('browser') : undefined
+                ) : roomJoined && !roomEnded ? (
+                  <Suspense
+                    fallback={
+                      <div className="flex-1 flex items-center justify-center p-6 text-sm text-[var(--mb-text-muted)]">
+                        Connecting collaborative browser...
+                      </div>
                     }
-                    focusMode={browserFocusMode}
-                    onToggleFocusMode={handleToggleBrowserFullscreen}
-                  />
+                  >
+                    <SharedBrowser
+                      key={workspaceMode === 'youtube' ? 'youtube-workspace' : 'shared-browser-workspace'}
+                      roomCode={roomCode}
+                      username={username}
+                      hostUsername={room?.creator?.username || ''}
+                      participants={participants}
+                      hasRoomFullAccess={hasRoomFullAccess}
+                      sessionScope={workspaceMode === 'youtube' ? 'youtube' : 'shared'}
+                      onCloseSession={
+                        workspaceMode === 'youtube' ? () => setWorkspaceMode('browser') : undefined
+                      }
+                      focusMode={browserFocusMode}
+                      onToggleFocusMode={handleToggleBrowserFullscreen}
+                    />
+                  </Suspense>
                 ) : null}
               </div>
             </>
-          )}
         </div>
 
         {/* Right: Tabbed Sidebar backed by Astryx TabList */}
@@ -2659,7 +2753,7 @@ export const Room: React.FC = () => {
                 layout="fill"
                 value={activeTab}
                 onChange={(next) => {
-                  if (next === 'chat' || next === 'members' || next === 'analytics') {
+                    if (next === 'chat' || next === 'members' || next === 'analytics' || next === 'map') {
                     setActiveTab(next);
                   }
                 }}
@@ -2679,6 +2773,11 @@ export const Room: React.FC = () => {
                   label="Stats"
                   icon={<BarChart2 className="w-3.5 h-3.5" aria-hidden="true" />}
                 />
+                <Tab
+                  value="map"
+                  label="Map"
+                  icon={<MapPin className="w-3.5 h-3.5" aria-hidden="true" />}
+                />
               </TabList>
             </div>
 
@@ -2694,6 +2793,32 @@ export const Room: React.FC = () => {
 
             <div className="flex-1 flex flex-col overflow-hidden relative">
               <AnimatePresence mode="wait">
+                {activeTab === 'map' && (
+                  <motion.div
+                    key="map"
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    className="flex-1 min-h-[420px] overflow-hidden"
+                  >
+                    <Suspense fallback={<div className="p-6 text-sm text-[var(--mb-text-muted)]">Loading live room map...</div>}>
+                      <LiveRoomMap
+                        roomCode={roomCode}
+                        locations={Object.values(viewerLocations)}
+                        members={roomMembers}
+                        currentUsername={username}
+                        selectedUsername={selectedParticipantUsername}
+                        focusUsername={mapFocusUsername}
+                        focusNonce={mapFocusNonce}
+                        locationSharingEnabled={locationSharingEnabled}
+                        isRequestingLocation={locationPermissionState === 'requesting'}
+                        onSelectParticipant={setSelectedParticipantUsername}
+                        onToggleLocationSharing={handleToggleLocationSharing}
+                        onOpenMembersSidebar={() => setActiveTab('members')}
+                      />
+                    </Suspense>
+                  </motion.div>
+                )}
                 {activeTab === 'chat' && (
                   <motion.div
                     key="chat"
@@ -3365,23 +3490,23 @@ export const Room: React.FC = () => {
         }
       >
         <div className="space-y-4">
-          <div className="rounded-xl border border-white/[0.08] bg-[#11141B] p-4 space-y-2">
-            <p className="text-xs font-semibold text-white">Permissions granted in this room:</p>
-            <ul className="space-y-1.5 text-xs text-[#A1A1AA] list-disc list-inside">
+          <div className="rounded-xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-elevated)] p-4 space-y-2">
+            <p className="text-xs font-semibold text-[var(--mb-text-primary)]">Permissions granted in this room:</p>
+            <ul className="space-y-1.5 text-xs text-[var(--mb-text-muted)] list-disc list-inside">
               {ROOM_FULL_ACCESS_CAPABILITIES_COPY.map((cap) => (
                 <li key={cap}>{cap}</li>
               ))}
             </ul>
           </div>
 
-          <label className="flex items-start gap-2.5 rounded-xl border border-white/[0.08] bg-[#11141B] p-3 cursor-pointer">
+          <label className="flex items-start gap-2.5 rounded-xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-elevated)] p-3 cursor-pointer">
             <input
               type="checkbox"
               checked={grantAllowParticipants}
               onChange={(e) => setGrantAllowParticipants(e.target.checked)}
-              className="mt-0.5 rounded border-white/20 bg-[#181B24] accent-[#E11D48]"
+              className="mt-0.5 rounded border-[var(--mb-border-default)] bg-[var(--mb-bg-surface)] accent-[var(--mb-accent-primary)]"
             />
-            <span className="text-xs text-[#E4E4E7]">
+            <span className="text-xs text-[var(--mb-text-secondary)]">
               Also allow {grantDialogMember?.username || 'this member'} to remove participants from
               this room
             </span>

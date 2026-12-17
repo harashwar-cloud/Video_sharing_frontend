@@ -1,5 +1,5 @@
-import { getToken } from './api';
-import type { BrowserSessionMode } from './browserSocket';
+import { getToken } from './api.ts';
+import type { BrowserSessionMode } from './browserSocket.ts';
 
 export interface BrowserAudioPacket {
   seq: number;
@@ -276,6 +276,7 @@ export class BrowserAudioSocketClient {
   private ws: WebSocket | null = null;
   private roomCode: string;
   private mode: BrowserSessionMode = 'shared';
+  private clientId: string | null = null;
   private closedByUser = false;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectAttempt = 0;
@@ -291,9 +292,12 @@ export class BrowserAudioSocketClient {
     this.roomCode = roomCode;
   }
 
-  connect(mode: BrowserSessionMode, callbacks: typeof this.callbacks) {
+  connect(mode: BrowserSessionMode, callbacks: typeof this.callbacks, clientId?: string) {
     this.mode = mode;
     this.callbacks = callbacks;
+    if (clientId) {
+      this.clientId = clientId;
+    }
     this.closedByUser = false;
     this.reconnectAttempt = 0;
     this._open();
@@ -301,10 +305,22 @@ export class BrowserAudioSocketClient {
 
   private _open() {
     if (this.closedByUser) return;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    if (this.ws) {
+      try {
+        this.ws.close();
+      } catch {
+        // Ignore close error on superseded socket
+      }
+      this.ws = null;
+    }
     const token = getToken();
     if (!token) return;
 
-    const apiUrl = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8080';
+    const apiUrl = import.meta.env?.VITE_API_URL || 'http://127.0.0.1:8080';
     const wsBase = apiUrl.startsWith('https')
       ? apiUrl.replace(/^https/, 'wss')
       : apiUrl.replace(/^http/, 'ws');
@@ -314,16 +330,19 @@ export class BrowserAudioSocketClient {
     this.ws = ws;
 
     ws.onopen = () => {
+      if (this.ws !== ws) return;
       ws.send(
         JSON.stringify({
           type: 'AUTH',
           token,
           mode: this.mode,
+          ...(this.clientId ? { clientId: this.clientId } : {}),
         })
       );
     };
 
     ws.onmessage = (ev) => {
+      if (this.ws !== ws) return;
       if (typeof ev.data === 'string') {
         try {
           const msg = JSON.parse(ev.data);
@@ -359,16 +378,26 @@ export class BrowserAudioSocketClient {
       }
     };
 
-    ws.onclose = () => {
+    ws.onclose = (ev) => {
+      if (this.ws !== ws) return;
+      this.ws = null;
       this.callbacks.onConnectionChange?.(false);
-      if (!this.closedByUser) {
+      if (ev.code === 1008) {
+        this.closedByUser = true;
+        return;
+      }
+      if (!this.closedByUser && !this.reconnectTimer) {
         const delayMs = Math.min(2500, 400 * Math.pow(2, Math.min(3, this.reconnectAttempt)));
         this.reconnectAttempt += 1;
-        this.reconnectTimer = setTimeout(() => this._open(), delayMs);
+        this.reconnectTimer = setTimeout(() => {
+          this.reconnectTimer = null;
+          this._open();
+        }, delayMs);
       }
     };
 
     ws.onerror = () => {
+      if (this.ws !== ws) return;
       this.callbacks.onConnectionChange?.(false);
     };
   }

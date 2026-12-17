@@ -176,7 +176,7 @@ export const LiveRoomMap: React.FC<LiveRoomMapProps> = ({
   }, [scopedLocations, selectedUsername, currentUsername]);
 
   return (
-    <div className="flex-1 flex flex-col min-h-0 bg-[#090B10] relative">
+    <div className="flex-1 flex flex-col min-h-[420px] h-full bg-[#090B10] relative">
       {/* Map Workspace Top Controls */}
       <div className="px-4 sm:px-6 py-3 bg-[#11141B] border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2.5">
@@ -243,13 +243,14 @@ export const LiveRoomMap: React.FC<LiveRoomMapProps> = ({
       </div>
 
       {/* Map Canvas Container */}
-      <div className="flex-1 min-h-[340px] relative dark-map">
+      <div className="flex-1 min-h-[340px] h-full relative dark-map">
         <MapContainer
           center={[20.0, 0.0]}
           zoom={2}
           minZoom={2}
           scrollWheelZoom={true}
-          className="w-full h-full"
+          className="w-full h-full min-h-[340px]"
+          style={{ height: '100%', minHeight: '340px' }}
         >
           <TileLayer
             attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'

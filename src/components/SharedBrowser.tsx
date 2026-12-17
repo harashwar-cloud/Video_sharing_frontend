@@ -727,8 +727,16 @@ const SharedBrowserInner: React.FC<SharedBrowserProps> = ({
     void drainDecodeQueue();
   }, [drainDecodeQueue]);
 
+  const scheduleFrameRenderRef = useRef(scheduleFrameRender);
+  scheduleFrameRenderRef.current = scheduleFrameRender;
+  const startSmoothPlayoutLoopRef = useRef(startSmoothPlayoutLoop);
+  startSmoothPlayoutLoopRef.current = startSmoothPlayoutLoop;
+  const syncVideoTelemetryRef = useRef(syncVideoTelemetry);
+  syncVideoTelemetryRef.current = syncVideoTelemetry;
+
   // Connect dedicated authenticated control WS + dedicated binary video WS + isolated binary audio WS
   useEffect(() => {
+    let cancelled = false;
     const initialMode: BrowserSessionMode = isYouTubeScope ? 'youtube' : 'shared';
     const client = new BrowserSocketClient(roomCode);
     socketRef.current = client;
@@ -775,7 +783,7 @@ const SharedBrowserInner: React.FC<SharedBrowserProps> = ({
       s.incomingFps = incomingFps;
 
       if (s.queueTabId && frame.tabId !== s.queueTabId) {
-        flushSmoothQueue(false);
+        flushSmoothQueueRef.current(false);
       }
       s.queueTabId = frame.tabId;
 
@@ -803,13 +811,13 @@ const SharedBrowserInner: React.FC<SharedBrowserProps> = ({
 
       if (!canSmoothBuffer) {
         if (s.phase !== 'live' || s.queue.length > 0) {
-          flushSmoothQueue(false);
+          flushSmoothQueueRef.current(false);
         }
         if (pendingFrameRef.current !== null) {
           p.droppedFrames += 1;
         }
         pendingFrameRef.current = queuedFrame;
-        scheduleFrameRender();
+        scheduleFrameRenderRef.current();
         return;
       }
 
@@ -849,9 +857,9 @@ const SharedBrowserInner: React.FC<SharedBrowserProps> = ({
           setBufferUiState({ phase: 'live', bufferMs: 0, progressPct: 0 });
           if (latest) {
             pendingFrameRef.current = latest;
-            scheduleFrameRender();
+            scheduleFrameRenderRef.current();
           }
-          syncVideoTelemetry();
+          syncVideoTelemetryRef.current();
           return;
         }
         const reachedTarget = bufferSpanMs >= TARGET_SMOOTH_BUFFER_MS;
@@ -870,8 +878,8 @@ const SharedBrowserInner: React.FC<SharedBrowserProps> = ({
           s.emptySincePerfMs = 0;
           audioPlayerRef.current?.setExtraVideoDelayMs(Math.min(3100, bufferSpanMs));
           setBufferUiState({ phase: 'smooth', bufferMs: Math.round(bufferSpanMs), progressPct: 100 });
-          syncVideoTelemetry();
-          startSmoothPlayoutLoop();
+          syncVideoTelemetryRef.current();
+          startSmoothPlayoutLoopRef.current();
         } else {
           if (prebufferWatchdogRef.current !== null) {
             window.clearTimeout(prebufferWatchdogRef.current);
@@ -888,21 +896,23 @@ const SharedBrowserInner: React.FC<SharedBrowserProps> = ({
             setBufferUiState({ phase: 'live', bufferMs: 0, progressPct: 0 });
             if (latest) {
               pendingFrameRef.current = latest;
-              scheduleFrameRender();
+              scheduleFrameRenderRef.current();
             }
-            syncVideoTelemetry();
+            syncVideoTelemetryRef.current();
           }, 750);
           if (recvNow - s.lastUiSyncPerfMs >= 160) {
             s.lastUiSyncPerfMs = recvNow;
             const pct = Math.min(99, Math.max(5, Math.round((bufferSpanMs / TARGET_SMOOTH_BUFFER_MS) * 100)));
             setBufferUiState({ phase: 'buffering', bufferMs: Math.round(bufferSpanMs), progressPct: pct });
-            syncVideoTelemetry();
+            syncVideoTelemetryRef.current();
           }
         }
       }
     };
 
-    client.connect(initialMode, {
+    const connectTimer = window.setTimeout(() => {
+      if (cancelled) return;
+      client.connect(initialMode, {
       onConnectionChange: (connected) => {
         setWsConnected(connected);
       },
@@ -998,17 +1008,18 @@ const SharedBrowserInner: React.FC<SharedBrowserProps> = ({
       onFrame: handleIncomingFrame,
     }, clientIdRef.current);
 
-    audioClient.connect(initialMode, {
-      onConnectionChange: (connected) => {
-        setAudioConnected(connected);
-      },
-      onAudioPacket: (pkt) => {
-        audioPlayer.feedPacket(pkt, latestVideoTsRef.current);
-      },
-      onReset: () => {
-        audioPlayer.reset();
-      },
-    });
+      audioClient.connect(initialMode, {
+        onConnectionChange: (connected) => {
+          setAudioConnected(connected);
+        },
+        onAudioPacket: (pkt) => {
+          audioPlayer.feedPacket(pkt, latestVideoTsRef.current);
+        },
+        onReset: () => {
+          audioPlayer.reset();
+        },
+      }, clientIdRef.current);
+    }, 0);
 
     const wheelAcc = wheelAccumRef.current;
     const moveAcc = mouseMoveRef.current;
@@ -1112,6 +1123,8 @@ const SharedBrowserInner: React.FC<SharedBrowserProps> = ({
     window.addEventListener('mouseup', releaseOutsidePointer);
 
     return () => {
+      cancelled = true;
+      window.clearTimeout(connectTimer);
       window.removeEventListener('pointerdown', unlockOnGesture, { capture: true });
       window.removeEventListener('keydown', unlockOnGesture, { capture: true });
       window.removeEventListener('touchstart', unlockOnGesture, { capture: true });
@@ -1140,7 +1153,7 @@ const SharedBrowserInner: React.FC<SharedBrowserProps> = ({
         window.clearTimeout(pointerStateRef.current.promoteTimer);
         pointerStateRef.current.promoteTimer = null;
       }
-      flushSmoothQueue(false);
+      flushSmoothQueueRef.current(false);
       pendingFrameRef.current = null;
       client.disconnect();
       socketRef.current = null;
@@ -1152,7 +1165,7 @@ const SharedBrowserInner: React.FC<SharedBrowserProps> = ({
       audioPlayerRef.current = null;
       setAudioConnected(false);
     };
-  }, [roomCode, isYouTubeScope, scheduleFrameRender, flushSmoothQueue, startSmoothPlayoutLoop, syncVideoTelemetry]);
+  }, [roomCode, isYouTubeScope]);
 
   // Attach non-passive wheel listener so remote page scrolling never scrolls the outer Movbee shell
   useEffect(() => {

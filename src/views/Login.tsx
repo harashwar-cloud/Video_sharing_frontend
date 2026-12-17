@@ -44,7 +44,7 @@ export const Login: React.FC = () => {
     const destination = hasExplicitRedirect
       ? redirectTarget
       : isAdminRole(res.role)
-      ? '/admin'
+      ? '/import-source'
       : '/dashboard';
     navigate(destination, { replace: true });
   };

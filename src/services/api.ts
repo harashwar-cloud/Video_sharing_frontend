@@ -1,4 +1,5 @@
 import { normalizeRoomCode, sanitizeRedirectPath } from '../utils/roomAccess.ts';
+import { normalizeMediaApiOrigin } from '../utils/mediaStreamHelpers.ts';
 import type {
   AccountTypeOption,
   AdminAuthorizationItem,
@@ -20,7 +21,10 @@ import type {
   DriveVideoItem,
 } from '../utils/googleDriveHelpers.ts';
 
-const API_BASE_URL = `${import.meta.env?.VITE_API_URL || ''}/api`;
+const API_ORIGIN = normalizeMediaApiOrigin(import.meta.env?.VITE_API_URL);
+const API_BASE_URL = `${API_ORIGIN}/api`;
+const DEFAULT_REQUEST_TIMEOUT_MS = 12000;
+const UPLOAD_REQUEST_TIMEOUT_MS = 120000;
 
 export interface RoomCreatorSummary {
   id: string | number;
@@ -41,6 +45,7 @@ export interface RoomSummary {
   canControlPlayback?: boolean;
   canManageParticipants?: boolean;
   fullAccessCapabilities?: string[];
+  generatedPassword?: string;
 }
 
 export class ApiError extends Error {
@@ -73,12 +78,21 @@ export class ApiError extends Error {
 export const getToken = () => localStorage.getItem('token');
 export const getUsername = () => localStorage.getItem('username');
 export const getRole = () => localStorage.getItem('role');
+export const getIsTeamMember = () => localStorage.getItem('isTeamMember') === '1';
 
 // Set auth helper
-export const setAuthData = (token: string, username: string, role: string) => {
+export const setAuthData = (
+  token: string,
+  username: string,
+  role: string,
+  isTeamMember?: boolean
+) => {
   localStorage.setItem('token', token);
   localStorage.setItem('username', username);
   localStorage.setItem('role', role);
+  if (typeof isTeamMember === 'boolean') {
+    localStorage.setItem('isTeamMember', isTeamMember ? '1' : '0');
+  }
 };
 
 // Clear auth helper
@@ -86,9 +100,37 @@ export const clearAuthData = () => {
   localStorage.removeItem('token');
   localStorage.removeItem('username');
   localStorage.removeItem('role');
+  localStorage.removeItem('isTeamMember');
 };
 
-// Custom fetch client with JWT inclusion
+function classifyNetworkFailure(err: unknown, didTimeout: boolean): string {
+  if (didTimeout || (err instanceof Error && err.name === 'AbortError')) {
+    return 'The Movbee server took too long to respond. Check your connection and retry.';
+  }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return 'You appear to be offline. Check your internet connection and try again.';
+  }
+  return 'Unable to reach the Movbee server. Verify the backend is running and try again.';
+}
+
+async function fetchWithTimeout(
+  url: string,
+  options: RequestInit,
+  timeoutMs: number
+): Promise<Response> {
+  if (options.signal) {
+    return fetch(url, options);
+  }
+  const controller = new AbortController();
+  const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    globalThis.clearTimeout(timer);
+  }
+}
+
+// Custom fetch client with JWT inclusion, bounded timeout, and idempotent GET retry
 const request = async (endpoint: string, options: RequestInit = {}) => {
   const token = getToken();
   const headers = new Headers(options.headers || {});
@@ -102,25 +144,55 @@ const request = async (endpoint: string, options: RequestInit = {}) => {
     headers.set('Content-Type', 'application/json');
   }
 
-  let response: Response;
-  try {
-    response = await fetch(`${API_BASE_URL}${endpoint}`, {
-      credentials: options.credentials ?? 'include',
-      ...options,
-      headers,
-    });
-  } catch (networkErr) {
-    const isDev = Boolean((import.meta.env as { DEV?: boolean } | undefined)?.DEV);
-    if (isDev) {
-      console.warn(
-        `[Movbee API] Network error reaching ${API_BASE_URL}${endpoint}:`,
-        networkErr instanceof Error ? networkErr.message : 'fetch failed'
+  const method = (options.method || 'GET').toUpperCase();
+  const isFormUpload = options.body instanceof FormData;
+  const timeoutMs = isFormUpload ? UPLOAD_REQUEST_TIMEOUT_MS : DEFAULT_REQUEST_TIMEOUT_MS;
+  const maxAttempts = method === 'GET' && !options.signal ? 2 : 1;
+  const targetUrl = `${API_BASE_URL}${endpoint}`;
+  const isDev = Boolean((import.meta.env as { DEV?: boolean } | undefined)?.DEV);
+
+  let response: Response | null = null;
+  let lastErrorMsg = '';
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const startMs = Date.now();
+    try {
+      response = await fetchWithTimeout(
+        targetUrl,
+        {
+          credentials: options.credentials ?? 'include',
+          ...options,
+          headers,
+        },
+        timeoutMs
       );
+      if (
+        attempt < maxAttempts &&
+        (response.status === 502 || response.status === 503 || response.status === 504)
+      ) {
+        await new Promise((r) => globalThis.setTimeout(r, 250));
+        continue;
+      }
+      break;
+    } catch (networkErr) {
+      const elapsed = Date.now() - startMs;
+      const didTimeout = elapsed >= timeoutMs - 50;
+      lastErrorMsg = classifyNetworkFailure(networkErr, didTimeout);
+      if (isDev) {
+        console.warn(
+          `[Movbee API] ${method} ${targetUrl} attempt ${attempt}/${maxAttempts} failed:`,
+          networkErr instanceof Error ? networkErr.message : 'fetch failed'
+        );
+      }
+      if (attempt < maxAttempts) {
+        await new Promise((r) => globalThis.setTimeout(r, 250));
+        continue;
+      }
+      throw new ApiError(lastErrorMsg, didTimeout ? 408 : 0);
     }
-    throw new ApiError(
-      'Unable to reach the Movbee server. Check your connection and try again.',
-      0
-    );
+  }
+
+  if (!response) {
+    throw new ApiError(lastErrorMsg || 'Unable to reach the Movbee server.', 0);
   }
 
   if (!response.ok) {
@@ -212,6 +284,45 @@ const request = async (endpoint: string, options: RequestInit = {}) => {
 };
 
 export const api = {
+  checkServerHealth: async (
+    timeoutMs = 5000
+  ): Promise<{ ok: boolean; status: number; message?: string }> => {
+    try {
+      const res = await fetchWithTimeout(
+        `${API_ORIGIN}/health`,
+        { method: 'GET', credentials: 'include' },
+        timeoutMs
+      );
+      return {
+        ok: res.ok,
+        status: res.status,
+        message: res.ok ? 'Movbee server is online.' : `Server responded with HTTP ${res.status}.`,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        status: 0,
+        message: classifyNetworkFailure(err, false),
+      };
+    }
+  },
+  fetchAuthorizedBlobUrl: async (endpointPath: string): Promise<string> => {
+    const token = getToken();
+    const res = await fetchWithTimeout(
+      `${API_BASE_URL}${endpointPath}`,
+      {
+        method: 'GET',
+        credentials: 'include',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      },
+      DEFAULT_REQUEST_TIMEOUT_MS
+    );
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    const blob = await res.blob();
+    return URL.createObjectURL(blob);
+  },
   // Auth
   login: (body: {
     identifier?: string;
@@ -278,8 +389,8 @@ export const api = {
       body: JSON.stringify({ linkToken, password, ...opts }),
     });
   },
-  getAdminRequests: (_status = 'ALL'): Promise<{ requests: UserProfileResponse[] }> =>
-    Promise.resolve({ requests: [] }),
+  getAdminRequests: (status = 'PENDING'): Promise<{ requests: UserProfileResponse[] }> =>
+    request(`/admin/requests${status ? `?status=${encodeURIComponent(status)}` : ''}`),
   getAdminUsers: (search?: string): Promise<{ users: UserProfileResponse[] }> =>
     request(`/admin/users${search ? `?search=${encodeURIComponent(search)}` : ''}`),
   authorizeAdminUser: (userId: string): Promise<{ user: UserProfileResponse }> =>

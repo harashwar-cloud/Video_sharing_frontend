@@ -184,7 +184,9 @@ export const VerifyEmail: React.FC = () => {
                 type="text"
                 inputMode="numeric"
                 autoComplete="one-time-code"
+                minLength={6}
                 maxLength={6}
+                pattern="[0-9]{6}"
                 value={pin}
                 onChange={(e) => setPin(sanitizePinInput(e.target.value))}
                 placeholder="000000"

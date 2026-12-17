@@ -2,11 +2,17 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { getToken } from '../services/api';
 import { GoogleDrivePlaybackProvider } from '../services/playbackProviders/GoogleDrivePlaybackProvider';
 import { formatDriveUserError } from '../utils/googleDriveHelpers';
+import {
+  isPlayableMediaItem,
+  resolveVideoStreamUrl,
+  shouldRequireDrivePreviewFallback,
+} from '../utils/mediaStreamHelpers.ts';
 
 export interface MediaVideoItem {
   id: number | string;
   title: string;
   description?: string;
+  fileName?: string | null;
   source?: string;
   uploadDate?: string;
   size?: number;
@@ -17,6 +23,11 @@ export interface MediaVideoItem {
   resolution?: string | null;
   checksum?: string | null;
   thumbnailUrl?: string | null;
+  ownerUserId?: string | null;
+  visibility?: string | null;
+  roomCode?: string | null;
+  mediaCategory?: string | null;
+  isPlayableVideo?: boolean;
 }
 
 export interface ContinueWatchingEntry {
@@ -82,19 +93,7 @@ function loadStoredContinueWatching(): ContinueWatchingEntry[] {
   }
 }
 
-export function resolveVideoStreamUrl(video: MediaVideoItem | null): string | null {
-  if (!video) return null;
-  if (video.source === 'local') {
-    // Local files live strictly inside browser object URLs verified inside active watchrooms
-    return null;
-  }
-  const apiBase = (import.meta.env?.VITE_API_URL || '').replace(/\/$/, '');
-  if (video.downloadUrl) return video.downloadUrl;
-  if (video.source === 'drive' && video.driveFileId) {
-    return `${apiBase}/api/drive/stream/${encodeURIComponent(video.driveFileId)}`;
-  }
-  return `${apiBase}/api/videos/${encodeURIComponent(String(video.id))}/stream`;
-}
+export { resolveVideoStreamUrl, isPlayableMediaItem };
 
 export const MediaPlaybackProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -158,6 +157,16 @@ export const MediaPlaybackProvider: React.FC<{ children: React.ReactNode }> = ({
   const playVideo = useCallback(
     (video: MediaVideoItem, resumeAtSeconds?: number) => {
       setStreamError('');
+      if (!isPlayableMediaItem(video)) {
+        setActiveVideo(video);
+        setIsPlaying(false);
+        setCurrentTime(0);
+        setDuration(0);
+        setStreamError(
+          'This file is not a supported video format for playback.'
+        );
+        return;
+      }
       const isDrive = (video.source || '').toLowerCase() === 'drive' && Boolean(video.driveFileId);
       if (isDrive && video.driveFileId) {
         const saved = continueWatching.find((e) => e.videoId === String(video.id));
@@ -177,8 +186,12 @@ export const MediaPlaybackProvider: React.FC<{ children: React.ReactNode }> = ({
         driveProviderRef.current
           .createSession({ fileId: video.driveFileId })
           .then((desc) => {
-            if (!desc.mediaUrl) {
-              setStreamError('Media delivery unavailable for this Google Drive video.');
+            if (shouldRequireDrivePreviewFallback(desc) || !desc.mediaUrl) {
+              void driveProviderRef.current.release();
+              setStreamError(
+                desc.compatibilityMessage ||
+                  'Direct HTML5 preview is unavailable for this video format. Open it in a Watch Together room to use Google Drive preview.'
+              );
               return;
             }
             setResolvedDriveStream({ videoId: String(video.id), url: desc.mediaUrl });

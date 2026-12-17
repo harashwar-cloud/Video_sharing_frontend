@@ -39,9 +39,9 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
       <BrandMark size={size} />
       {showText && (
         <span className="flex flex-col text-left leading-none">
-          <span className={`${textSize} font-bold tracking-tight text-slate-50`}>Movbee</span>
+          <span className={`${textSize} font-bold tracking-tight text-[var(--mb-text-primary)]`}>Movbee</span>
           {showTagline && (
-            <span className="text-xs text-slate-400 font-medium mt-1">Watch. Share. Connect.</span>
+            <span className="text-xs text-[var(--mb-text-muted)] font-medium mt-1">Watch. Share. Connect.</span>
           )}
         </span>
       )}

@@ -7,7 +7,6 @@ import {
   HardDrive,
   Plus,
   RefreshCw,
-  ShieldCheck,
   Tv,
   Users,
 } from 'lucide-react';
@@ -28,6 +27,7 @@ import {
   type MediaVideoItem,
 } from '../context/MediaPlaybackContext';
 import { api, getRole, getToken, setAuthData, type RoomSummary } from '../services/api';
+import { isPlayableMediaItem } from '../utils/mediaStreamHelpers.ts';
 import { classifyRoomJoinError, markRoomJustJoined } from '../utils/roomAccess.ts';
 import type { UserProfileResponse } from '../utils/authValidation.ts';
 
@@ -44,6 +44,7 @@ export const Dashboard: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [healthHint, setHealthHint] = useState('');
 
   // Watch Together modal state
   const [watchTogetherVideo, setWatchTogetherVideo] = useState<MediaVideoItem | null>(null);
@@ -52,15 +53,37 @@ export const Dashboard: React.FC = () => {
   const loadHomeData = useCallback(async () => {
     setLoading(true);
     setError('');
+    setHealthHint('');
     try {
-      const [videoList, roomList] = await Promise.all([
+      const [videosRes, roomsRes] = await Promise.allSettled([
         api.getVideos(searchQuery || undefined),
         api.getRooms(),
       ]);
-      setVideos(Array.isArray(videoList) ? videoList : []);
-      setRooms(Array.isArray(roomList) ? roomList.filter((r) => r.active) : []);
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Unable to load home feed from Movbee.');
+      if (videosRes.status === 'fulfilled') {
+        setVideos(Array.isArray(videosRes.value) ? videosRes.value : []);
+      }
+      if (roomsRes.status === 'fulfilled') {
+        setRooms(Array.isArray(roomsRes.value) ? roomsRes.value.filter((r) => r.active) : []);
+      }
+      if (videosRes.status === 'rejected' && roomsRes.status === 'rejected') {
+        const primaryErr =
+          videosRes.reason instanceof Error
+            ? videosRes.reason.message
+            : 'Unable to load home feed from Movbee.';
+        setError(primaryErr);
+        const health = await api.checkServerHealth(4000);
+        if (!health.ok && health.message) {
+          setHealthHint(health.message);
+        }
+      } else if (videosRes.status === 'rejected' || roomsRes.status === 'rejected') {
+        const partialReason =
+          videosRes.status === 'rejected' ? videosRes.reason : roomsRes.status === 'rejected' ? roomsRes.reason : null;
+        setError(
+          partialReason instanceof Error
+            ? `Some home data could not be loaded: ${partialReason.message}`
+            : 'Some home sections could not be loaded.'
+        );
+      }
     } finally {
       setLoading(false);
     }
@@ -76,7 +99,7 @@ export const Dashboard: React.FC = () => {
         if (cancelled) return;
         setUserProfile(me);
         setRole(me.role);
-        setAuthData(token, me.username, me.role);
+        setAuthData(token, me.username, me.role, Boolean(me.isTeamMember));
       })
       .catch(() => {});
     return () => {
@@ -112,32 +135,37 @@ export const Dashboard: React.FC = () => {
     }
   };
 
-  const featuredVideo = useMemo(() => {
-    if (videos.length === 0) return null;
-    const playable = videos.find((v) => (v.source || '').toLowerCase() !== 'local');
-    return playable || videos[0];
-  }, [videos]);
+  const playableVideos = useMemo(
+    () => videos.filter((v) => isPlayableMediaItem(v)),
+    [videos]
+  );
 
-  const recentlyAddedVideos = useMemo(() => videos.slice(0, 10), [videos]);
+  const featuredVideo = useMemo(() => {
+    if (playableVideos.length === 0) return null;
+    const streamable = playableVideos.find((v) => (v.source || '').toLowerCase() !== 'local');
+    return streamable || playableVideos[0];
+  }, [playableVideos]);
+
+  const recentlyAddedVideos = useMemo(() => playableVideos.slice(0, 10), [playableVideos]);
 
   const videoLookup = useMemo(() => {
     const map = new Map<string, MediaVideoItem>();
-    for (const v of videos) map.set(String(v.id), v);
+    for (const v of playableVideos) map.set(String(v.id), v);
     return map;
-  }, [videos]);
+  }, [playableVideos]);
 
   const sourceCounts = useMemo(() => {
     let uploaded = 0;
     let drive = 0;
     let local = 0;
-    for (const v of videos) {
+    for (const v of playableVideos) {
       const src = (v.source || 'upload').toLowerCase();
       if (src === 'drive') drive++;
       else if (src === 'local') local++;
       else uploaded++;
     }
     return { uploaded, drive, local };
-  }, [videos]);
+  }, [playableVideos]);
 
   const handlePlayVideo = (video: MediaVideoItem) => {
     if ((video.source || '').toLowerCase() === 'local') {
@@ -165,10 +193,26 @@ export const Dashboard: React.FC = () => {
       onWatchTogether={handleOpenWatchTogetherById}
       userProfile={userProfile}
     >
-      <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-8">
+      <div className="space-y-8">
         {error && (
           <AlertBanner tone="error" title="Could not load home">
-            {error}
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div className="space-y-0.5">
+                <p>{error}</p>
+                {healthHint && healthHint !== error && (
+                  <p className="text-xs opacity-85">{healthHint}</p>
+                )}
+              </div>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => void loadHomeData()}
+                disabled={loading}
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+                Retry
+              </Button>
+            </div>
           </AlertBanner>
         )}
 
@@ -179,19 +223,19 @@ export const Dashboard: React.FC = () => {
               {isAdmin ? 'Host / Admin Workspace' : 'Viewer Workspace'}
             </StatusBadge>
             <span className="text-xs text-[var(--mb-text-muted)]">
-              {rooms.length} active {rooms.length === 1 ? 'room' : 'rooms'} • {videos.length}{' '}
-              {videos.length === 1 ? 'video' : 'videos'}
+              {rooms.length} active {rooms.length === 1 ? 'room' : 'rooms'} • {playableVideos.length}{' '}
+              {playableVideos.length === 1 ? 'video' : 'videos'}
             </span>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             {isAdmin ? (
-              <Button variant="primary" size="sm" onClick={() => navigate('/rooms?action=create')}>
+              <Button variant="primary" size="sm" onClick={() => navigate('/rooms?tab=create')}>
                 <Plus className="h-4 w-4" aria-hidden="true" />
                 Create Watch Room
               </Button>
             ) : (
-              <Button variant="primary" size="sm" onClick={() => navigate('/rooms?action=join')}>
+              <Button variant="primary" size="sm" onClick={() => navigate('/rooms?tab=join')}>
                 <Users className="h-4 w-4" aria-hidden="true" />
                 Join by Code
               </Button>
@@ -200,12 +244,6 @@ export const Dashboard: React.FC = () => {
               <Globe className="h-4 w-4 text-[#8B5CF6]" aria-hidden="true" />
               Shared Browser
             </Button>
-            {isAdmin && (
-              <Button variant="ghost" size="sm" onClick={() => navigate('/admin')}>
-                <ShieldCheck className="h-4 w-4 text-[#E11D48]" aria-hidden="true" />
-                Admin Console
-              </Button>
-            )}
             <Button
               variant="ghost"
               size="sm"
@@ -233,7 +271,7 @@ export const Dashboard: React.FC = () => {
             onPrimaryFallbackAction={() =>
               navigate(isAdmin ? '/rooms?action=create' : '/rooms?action=join')
             }
-            onSecondaryFallbackAction={() => navigate(isAdmin ? '/admin' : '/rooms')}
+            onSecondaryFallbackAction={() => navigate(isAdmin ? '/import-source' : '/rooms')}
           />
         )}
 
@@ -347,13 +385,13 @@ export const Dashboard: React.FC = () => {
                     searchQuery.trim()
                       ? 'Try another keyword or clear your search filter.'
                       : isAdmin
-                      ? 'Head to the Admin Console to upload MP4/WebM files or import a Google Drive folder.'
+                      ? 'Open Import Source to upload a video or import a Google Drive folder.'
                       : 'Videos added by your room hosts will appear here automatically.'
                   }
                   action={
                     isAdmin && !searchQuery.trim() ? (
-                      <Button variant="primary" size="sm" onClick={() => navigate('/admin')}>
-                        Open Admin Console
+                      <Button variant="primary" size="sm" onClick={() => navigate('/import-source')}>
+                        Open Import Source
                       </Button>
                     ) : undefined
                   }
@@ -373,7 +411,7 @@ export const Dashboard: React.FC = () => {
             <CategoryCard
               title="All Library Media"
               description="Browse every uploaded and Drive-linked video ready for streaming."
-              countLabel={`${videos.length} items`}
+              countLabel={`${playableVideos.length} items`}
               icon={Film}
               accent="crimson"
               onClick={() => navigate('/explore')}

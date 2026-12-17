@@ -25,9 +25,9 @@ const VARIANT_MAP: Record<ButtonVariant, AstryxButtonVariant> = {
 
 const VARIANT_UTILITIES: Record<ButtonVariant, string> = {
   brand:
-    'font-semibold rounded-xl shadow-sm bg-[var(--mb-accent-primary)] hover:bg-[var(--mb-accent-primary-hover)] text-white',
+    'font-semibold rounded-xl shadow-sm bg-[var(--mb-accent-primary)] hover:bg-[var(--mb-accent-primary-hover)] text-[var(--mb-text-on-accent)]',
   primary:
-    'font-semibold rounded-xl shadow-sm bg-[var(--mb-accent-control)] hover:bg-[var(--mb-accent-control-hover)] text-white',
+    'font-semibold rounded-xl shadow-sm bg-[var(--mb-accent-control)] hover:bg-[var(--mb-accent-control-hover)] text-[var(--mb-text-on-accent)]',
   secondary: 'font-semibold rounded-xl',
   ghost: 'font-medium rounded-xl',
   danger: 'font-semibold rounded-xl',
@@ -80,6 +80,13 @@ export const Button: React.FC<ButtonProps> = ({
   const resolvedLabel =
     label || rest['aria-label'] || extractTextContent(children) || title || 'Action';
 
+  const renderedContent =
+    children == null ? undefined : (
+      <span className="inline-flex items-center justify-center gap-2 min-w-0 max-w-full [&>svg]:inline-block [&>svg]:shrink-0">
+        {children}
+      </span>
+    );
+
   return (
     <AstryxButton
       ref={buttonRef}
@@ -96,7 +103,7 @@ export const Button: React.FC<ButtonProps> = ({
       className={`gap-2 ${VARIANT_UTILITIES[variant]} ${SIZE_CLASSES[size]} ${className}`}
       {...rest}
     >
-      {children}
+      {renderedContent}
     </AstryxButton>
   );
 };

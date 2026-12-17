@@ -4,7 +4,7 @@ import { Globe, Key, Lock, PlaySquare, Plus, RefreshCw, Tv, Users } from 'lucide
 import { Tab, TabList } from '@astryxdesign/core/TabList';
 import { useToast } from '@astryxdesign/core/Toast';
 import { AppShell } from '../components/layout/AppShell';
-import { RoomCard, SectionHeader } from '../components/media';
+import { SectionHeader } from '../components/media';
 import {
   AlertBanner,
   Button,
@@ -23,7 +23,7 @@ import type { UserProfileResponse } from '../utils/authValidation.ts';
 
 export const RoomsPage: React.FC = () => {
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const showToast = useToast();
 
   const [role, setRole] = useState<string>(() => getRole() || '');
@@ -47,7 +47,6 @@ export const RoomsPage: React.FC = () => {
   const [newRoomName, setNewRoomName] = useState(
     initialTab === 'browser' ? 'Shared Browser Session' : ''
   );
-  const [newRoomPassword, setNewRoomPassword] = useState('');
   const [creatingRoom, setCreatingRoom] = useState(false);
 
   const [joinRoomCode, setJoinRoomCode] = useState('');
@@ -70,6 +69,15 @@ export const RoomsPage: React.FC = () => {
       setLoading(false);
     }
   }, []);
+
+  useEffect(() => {
+    const requestedAction = searchParams.get('action') || searchParams.get('tab');
+    if (requestedAction === 'join') {
+      setRoomActionTab('join');
+    } else if (requestedAction === 'create' && isAdmin) {
+      setRoomActionTab('create');
+    }
+  }, [isAdmin, searchParams]);
 
   useEffect(() => {
     const token = getToken();
@@ -103,9 +111,8 @@ export const RoomsPage: React.FC = () => {
     setError('');
     setSuccessMsg('');
     try {
-      const created = await api.createRoom(newRoomName.trim(), newRoomPassword || undefined);
-      setNewRoomPassword('');
-      navigate(`/room/${created.code}`);
+      const created = await api.createRoom(newRoomName.trim());
+      navigate(`/room/${created.code}`, { state: { generatedRoomPassword: created.generatedPassword } });
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to create watch room.');
     } finally {
@@ -180,7 +187,7 @@ export const RoomsPage: React.FC = () => {
       activeRoomsCount={rooms.length}
       userProfile={userProfile}
     >
-      <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-8">
+      <div className="space-y-8">
         {/* Top Banner + Create / Join Panel */}
         <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
           {/* Left: Watch Together & Shared Browser Overview */}
@@ -195,7 +202,7 @@ export const RoomsPage: React.FC = () => {
               </h1>
               <p className="mt-2 text-sm text-[var(--mb-text-muted)] max-w-xl leading-relaxed">
                 Every Movbee room includes sub-second synchronized video playback, room chat,
-                optional password protection, a dedicated Shared Browser session, and a built-in
+                an automatically generated room password, a dedicated Shared Browser session, and a built-in
                 YouTube Watch module.
               </p>
             </div>
@@ -236,6 +243,10 @@ export const RoomsPage: React.FC = () => {
                   onChange={(next) => {
                     if (next === 'create' || next === 'join') {
                       setRoomActionTab(next);
+                      const params = new URLSearchParams(searchParams);
+                      params.delete('action');
+                      params.set('tab', next);
+                      setSearchParams(params, { replace: true });
                       setError('');
                     }
                   }}
@@ -271,16 +282,9 @@ export const RoomsPage: React.FC = () => {
                   required
                   disabled={creatingRoom}
                 />
-                <InputField
-                  label="Room password (optional)"
-                  type="password"
-                  value={newRoomPassword}
-                  onChange={(e) => setNewRoomPassword(e.target.value)}
-                  placeholder="Leave blank for open room"
-                  autoComplete="new-password"
-                  helperText="Protected rooms prompt invitees for this password before granting access."
-                  disabled={creatingRoom}
-                />
+                <div className="rounded-xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-muted)]/50 p-3 text-xs text-[var(--mb-text-muted)]">
+                  A unique password will be generated automatically after the room is created and shown to you for sharing.
+                </div>
                 <Button type="submit" variant="primary" fullWidth loading={creatingRoom}>
                   {creatingRoom ? 'Creating Room...' : 'Create & Enter Room'}
                 </Button>
@@ -329,8 +333,8 @@ export const RoomsPage: React.FC = () => {
         {/* Active Watch Rooms Grid */}
         <section aria-label="Active Rooms">
           <SectionHeader
-            title={`Active Watch Rooms (${rooms.length})`}
-            subtitle="Click Join on any open room or use a private share link"
+            title={`Active Room Join Codes (${rooms.length})`}
+            subtitle="Use a code to join an active room"
             rightSlot={
               <Button
                 variant="ghost"
@@ -365,16 +369,13 @@ export const RoomsPage: React.FC = () => {
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {rooms.map((room) => (
-                <RoomCard
-                  key={room.code}
-                  room={room}
-                  canManage={
-                    isAdmin &&
-                    (room.creator?.username === userProfile?.username || !room.creator?.username)
-                  }
-                  onJoin={handleQuickJoinCard}
-                  onEndRoom={setRoomToEnd}
-                />
+                <div key={room.code} className="rounded-2xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-5 flex items-center justify-between gap-4">
+                  <div className="min-w-0">
+                    <p className="text-xs text-[var(--mb-text-muted)]">Join code</p>
+                    <p className="mt-1 font-mono text-xl font-bold tracking-[0.18em] text-[var(--mb-accent-secondary)]">{room.code}</p>
+                  </div>
+                  <Button variant="primary" size="sm" onClick={() => handleQuickJoinCard(room)}>Join</Button>
+                </div>
               ))}
             </div>
           )}

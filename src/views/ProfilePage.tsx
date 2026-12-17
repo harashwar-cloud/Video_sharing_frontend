@@ -24,11 +24,11 @@ import { AlertBanner, Button, SkeletonBlock, StatusBadge, UserAvatar } from '../
 import { useMediaPlayback } from '../context/MediaPlaybackContext';
 import { useMovbeeTheme, type MovbeeColorMode, type MovbeeThemeFamily } from '../context/ThemeContext';
 import { api, clearAuthData, getToken, setAuthData } from '../services/api';
-import type { UserProfileResponse } from '../utils/authValidation.ts';
+import { isTeamMemberUser, type UserProfileResponse } from '../utils/authValidation.ts';
 import { formatDriveUserError, type DriveOAuthStatus } from '../utils/googleDriveHelpers';
 import { connectGoogleDriveWithAccountChooser } from '../utils/googleDriveConnect';
 
-const SIDEBAR_COLLAPSE_KEY = 'movbee_sidebar_collapsed';
+const SIDEBAR_COLLAPSE_KEY = 'movbee_sidebar_collapsed_v1';
 
 export const ProfilePage: React.FC = () => {
   const navigate = useNavigate();
@@ -58,7 +58,7 @@ export const ProfilePage: React.FC = () => {
       .then(([me, gStatus]) => {
         if (cancelled) return;
         setProfile(me);
-        setAuthData(token, me.username, me.role);
+        setAuthData(token, me.username, me.role, Boolean(me.isTeamMember));
         if (gStatus) setDriveStatus(gStatus);
       })
       .catch((err: unknown) => {
@@ -135,6 +135,7 @@ export const ProfilePage: React.FC = () => {
     if (typeof window !== 'undefined') {
       try {
         window.localStorage.setItem(SIDEBAR_COLLAPSE_KEY, next ? '1' : '0');
+        window.dispatchEvent(new CustomEvent('movbee:sidebar-collapse', { detail: next }));
       } catch {}
     }
     showToast({
@@ -150,10 +151,11 @@ export const ProfilePage: React.FC = () => {
   };
 
   const isAdmin = profile?.role === 'ROLE_ADMIN';
+  const hasTeamAccess = isTeamMemberUser(profile);
 
   return (
     <AppShell userProfile={profile}>
-      <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+      <div className="max-w-4xl mx-auto space-y-6">
         <div>
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[var(--mb-text-primary)]">
             Profile &amp; Account Settings
@@ -183,6 +185,9 @@ export const ProfilePage: React.FC = () => {
                       <StatusBadge tone={isAdmin ? 'brand' : 'neutral'} dot>
                         {isAdmin ? 'Admin' : 'Viewer'}
                       </StatusBadge>
+                      {hasTeamAccess && (
+                        <StatusBadge tone="info">Movbee Team</StatusBadge>
+                      )}
                       {profile.emailVerified && (
                         <StatusBadge tone="success">
                           <CheckCircle2 className="h-3 w-3 inline mr-1" aria-hidden="true" />
@@ -200,9 +205,9 @@ export const ProfilePage: React.FC = () => {
 
                 <div className="flex items-center gap-2 shrink-0">
                   {isAdmin && (
-                    <Button variant="secondary" size="sm" onClick={() => navigate('/admin')}>
+                    <Button variant="secondary" size="sm" onClick={() => navigate('/import-source')}>
                       <ShieldCheck className="h-4 w-4 text-[var(--mb-accent-primary)]" aria-hidden="true" />
-                      Admin Console
+                      Import Source
                     </Button>
                   )}
                   <Button variant="danger" size="sm" onClick={handleLogout}>
@@ -234,11 +239,14 @@ export const ProfilePage: React.FC = () => {
                     </dd>
                   </div>
                   <div className="flex items-center justify-between">
-                    <dt className="text-[var(--mb-text-muted)]">Google Account</dt>
+                    <dt className="text-[var(--mb-text-muted)]">Google Sign-In</dt>
                     <dd className="font-semibold text-[var(--mb-text-primary)]">
-                      {profile.googleLinked ? 'Connected' : 'Not connected'}
+                      {profile.googleLinked ? 'Linked to account' : 'Not linked'}
                     </dd>
                   </div>
+                  <p className="text-[11px] text-[var(--mb-text-muted)] pt-1">
+                    Signing in with Google is separate from connecting read-only Google Drive media access below.
+                  </p>
                   {profile.authorizedBy && (
                     <div className="flex items-center justify-between border-t border-[var(--mb-border-subtle)] pt-2">
                       <dt className="text-[var(--mb-text-muted)]">Authorized By</dt>
@@ -362,11 +370,11 @@ export const ProfilePage: React.FC = () => {
                     {driveLoading
                       ? 'Checking Google Drive connection...'
                       : driveStatus?.connected && driveStatus.connection?.googleAccountEmail
-                        ? `Linked account: ${driveStatus.connection.googleAccountEmail}`
-                        : 'No Google Drive account linked'}
+                        ? `Connected Drive account: ${driveStatus.connection.googleAccountEmail}`
+                        : 'Google Drive not connected'}
                   </p>
                   <p className="text-[var(--mb-text-muted)]">
-                    Refresh tokens are encrypted at rest and never shared with other room members.
+                    Requires explicit read-only Google Drive authorization (separate from Google Sign-In). Tokens are encrypted at rest and never shared with other room members.
                   </p>
                 </div>
 
