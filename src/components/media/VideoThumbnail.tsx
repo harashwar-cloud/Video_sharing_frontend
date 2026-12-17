@@ -31,6 +31,11 @@ export const VideoThumbnail: React.FC<VideoThumbnailProps> = ({
   const [triedVideoFrame, setTriedVideoFrame] = useState(false);
   const [failed, setFailed] = useState(!initialSrc);
   const objectUrlRef = useRef<string | null>(null);
+  const previewVideoRef = useRef<HTMLVideoElement | null>(null);
+  const previewStartRef = useRef(0);
+  const [isHovered, setIsHovered] = useState(false);
+  const [previewFailed, setPreviewFailed] = useState(false);
+  const previewUrl = isVideoSource(video.source) ? resolveVideoStreamUrl(video) : null;
 
   useEffect(() => {
     if (objectUrlRef.current) {
@@ -40,6 +45,8 @@ export const VideoThumbnail: React.FC<VideoThumbnailProps> = ({
     setSrc(video.thumbnailUrl || null);
     setTriedProxy(false);
     setTriedVideoFrame(false);
+    setIsHovered(false);
+    setPreviewFailed(false);
     setFailed(!video.thumbnailUrl);
   }, [video.id, video.thumbnailUrl, video.driveFileId]);
 
@@ -67,7 +74,7 @@ export const VideoThumbnail: React.FC<VideoThumbnailProps> = ({
 
     frameVideo.onloadedmetadata = () => {
       const target = Number.isFinite(frameVideo.duration) && frameVideo.duration > 0
-        ? Math.min(frameVideo.duration * 0.25, 30)
+        ? Math.min(frameVideo.duration * 0.3, 30)
         : 3;
       frameVideo.currentTime = target;
     };
@@ -98,6 +105,44 @@ export const VideoThumbnail: React.FC<VideoThumbnailProps> = ({
       frameVideo.load();
     };
   }, [src, triedVideoFrame, video]);
+
+  useEffect(() => {
+    const previewVideo = previewVideoRef.current;
+    if (!isHovered || !previewVideo || !previewUrl || previewFailed) return;
+
+    previewVideo.muted = true;
+    previewVideo.currentTime = 0;
+    previewVideo.load();
+
+    const handleMetadata = () => {
+      const start = Number.isFinite(previewVideo.duration) && previewVideo.duration > 0
+        ? Math.min(previewVideo.duration * 0.3, 30)
+        : 3;
+      previewStartRef.current = start;
+      previewVideo.currentTime = start;
+    };
+    const handleSeeked = () => {
+      void previewVideo.play().catch(() => setPreviewFailed(true));
+    };
+    const handleTimeUpdate = () => {
+      if (previewVideo.currentTime >= previewStartRef.current + 5) {
+        previewVideo.pause();
+      }
+    };
+    const handleError = () => setPreviewFailed(true);
+
+    previewVideo.addEventListener('loadedmetadata', handleMetadata);
+    previewVideo.addEventListener('seeked', handleSeeked, { once: true });
+    previewVideo.addEventListener('timeupdate', handleTimeUpdate);
+    previewVideo.addEventListener('error', handleError);
+    return () => {
+      previewVideo.removeEventListener('loadedmetadata', handleMetadata);
+      previewVideo.removeEventListener('seeked', handleSeeked);
+      previewVideo.removeEventListener('timeupdate', handleTimeUpdate);
+      previewVideo.removeEventListener('error', handleError);
+      previewVideo.pause();
+    };
+  }, [isHovered, previewFailed, previewUrl]);
 
   useEffect(() => {
     return () => {
@@ -131,18 +176,38 @@ export const VideoThumbnail: React.FC<VideoThumbnailProps> = ({
     setFailed(true);
   };
 
-  if (failed || !src) {
-    return <>{fallback}</>;
-  }
-
   return (
-    <img
-      src={src}
-      alt={alt}
-      className={className}
-      loading={loading}
-      onError={handleImageError}
-    />
+    <div
+      className={`relative overflow-hidden ${className}`}
+      onMouseEnter={() => setIsHovered(true)}
+      onMouseLeave={() => setIsHovered(false)}
+      onFocus={() => setIsHovered(true)}
+      onBlur={() => setIsHovered(false)}
+    >
+      {failed || !src ? (
+        fallback
+      ) : (
+        <img
+          src={src}
+          alt={alt}
+          className="absolute inset-0 h-full w-full object-cover"
+          loading={loading}
+          onError={handleImageError}
+        />
+      )}
+      {isHovered && previewUrl && !previewFailed && (
+        <video
+          ref={previewVideoRef}
+          src={previewUrl}
+          muted
+          playsInline
+          preload="metadata"
+          crossOrigin="use-credentials"
+          aria-label={`${alt} preview`}
+          className="absolute inset-0 z-10 h-full w-full object-cover"
+        />
+      )}
+    </div>
   );
 };
 
