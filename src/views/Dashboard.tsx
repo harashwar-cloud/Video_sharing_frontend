@@ -40,6 +40,7 @@ export const Dashboard: React.FC = () => {
 
   const [rooms, setRooms] = useState<RoomSummary[]>([]);
   const [videos, setVideos] = useState<MediaVideoItem[]>([]);
+  const [featuredVideoId, setFeaturedVideoId] = useState<string | number | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -142,10 +143,17 @@ export const Dashboard: React.FC = () => {
   const featuredVideo = useMemo(() => {
     if (playableVideos.length === 0) return null;
     const streamable = playableVideos.find((v) => (v.source || '').toLowerCase() !== 'local');
-    return streamable || playableVideos[0];
-  }, [playableVideos]);
+    const defaultVideo = streamable || playableVideos[0];
+    return playableVideos.find((v) => String(v.id) === String(featuredVideoId)) || defaultVideo;
+  }, [featuredVideoId, playableVideos]);
 
   const recentlyAddedVideos = useMemo(() => playableVideos.slice(0, 10), [playableVideos]);
+
+  useEffect(() => {
+    if (featuredVideoId !== null && !playableVideos.some((v) => String(v.id) === String(featuredVideoId))) {
+      setFeaturedVideoId(null);
+    }
+  }, [featuredVideoId, playableVideos]);
 
   const videoLookup = useMemo(() => {
     const map = new Map<string, MediaVideoItem>();
@@ -263,7 +271,9 @@ export const Dashboard: React.FC = () => {
         ) : (
           <FeaturedVideoCard
             video={featuredVideo}
+            playlist={recentlyAddedVideos.slice(0, 6)}
             isAdmin={isAdmin}
+            onSelectVideo={(video) => setFeaturedVideoId(video.id)}
             onPlay={handlePlayVideo}
             onWatchTogether={(video) => {
               setWatchTogetherVideo(video);

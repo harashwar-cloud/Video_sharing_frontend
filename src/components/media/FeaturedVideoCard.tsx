@@ -11,7 +11,9 @@ import {
 
 interface FeaturedVideoCardProps {
   video?: MediaVideoItem | null;
+  playlist?: MediaVideoItem[];
   isAdmin: boolean;
+  onSelectVideo?: (video: MediaVideoItem) => void;
   onPlay?: (video: MediaVideoItem) => void;
   onWatchTogether?: (video: MediaVideoItem) => void;
   onPrimaryFallbackAction: () => void;
@@ -20,7 +22,9 @@ interface FeaturedVideoCardProps {
 
 export const FeaturedVideoCard: React.FC<FeaturedVideoCardProps> = ({
   video,
+  playlist = [],
   isAdmin,
+  onSelectVideo,
   onPlay,
   onWatchTogether,
   onPrimaryFallbackAction,
@@ -95,15 +99,24 @@ export const FeaturedVideoCard: React.FC<FeaturedVideoCardProps> = ({
   const isLocalOnly = (video.source || '').toLowerCase() === 'local';
 
   return (
-    <section className="relative overflow-hidden rounded-3xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)]">
+    <section className="relative isolate min-h-[420px] overflow-hidden rounded-3xl border border-white/10 bg-[#090B10] shadow-2xl sm:min-h-[500px]">
+      <div className="absolute inset-0" aria-hidden="true">
+        <VideoThumbnail
+          video={video}
+          alt=""
+          className="h-full w-full object-cover"
+          loading="eager"
+          fallback={<div className="h-full w-full bg-[#151821]" />}
+        />
+      </div>
       <div
-        className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,rgba(225,29,72,0.16),transparent_55%),radial-gradient(ellipse_at_bottom_left,rgba(139,92,246,0.14),transparent_55%)]"
+        className="pointer-events-none absolute inset-0 bg-[linear-gradient(90deg,rgba(6,8,13,0.98)_0%,rgba(6,8,13,0.86)_31%,rgba(6,8,13,0.42)_58%,rgba(6,8,13,0.08)_100%),linear-gradient(0deg,rgba(6,8,13,0.98)_0%,transparent_42%,rgba(6,8,13,0.12)_100%)]"
         aria-hidden="true"
       />
 
-      <div className="relative grid grid-cols-1 lg:grid-cols-12 gap-6 p-5 sm:p-7 lg:p-8 items-center">
+      <div className="relative flex min-h-[420px] flex-col justify-end p-6 sm:min-h-[500px] sm:p-9 lg:p-12">
         {/* Info & CTAs */}
-        <div className="lg:col-span-7 flex flex-col items-start">
+        <div className="max-w-2xl pb-20 sm:pb-24">
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-[#E11D48]/15 border border-[#E11D48]/30 px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--mb-accent-primary)]">
               Featured in Library
@@ -120,11 +133,11 @@ export const FeaturedVideoCard: React.FC<FeaturedVideoCardProps> = ({
             )}
           </div>
 
-          <h1 className="mt-4 text-2xl sm:text-3xl lg:text-4xl font-bold tracking-tight text-[var(--mb-text-primary)] leading-tight line-clamp-2">
+          <h1 className="mt-4 text-3xl font-bold leading-tight tracking-tight text-white sm:text-4xl lg:text-5xl line-clamp-2">
             {video.title}
           </h1>
 
-          <p className="mt-2.5 text-sm text-[var(--mb-text-muted)] line-clamp-2 max-w-xl">
+          <p className="mt-3 max-w-xl text-sm text-white/75 line-clamp-2 sm:text-base">
             {video.description ||
               metaLine ||
               'Ready for instant preview playback or synchronized group streaming inside a Movbee watch room.'}
@@ -146,30 +159,32 @@ export const FeaturedVideoCard: React.FC<FeaturedVideoCardProps> = ({
           </div>
         </div>
 
-        {/* Right visual preview tile (kept cinema-dark) */}
-        <div className="lg:col-span-5">
-          <div className="mb-media-stage relative aspect-video w-full overflow-hidden rounded-2xl border border-white/10 bg-[#10131A] shadow-2xl">
-            <VideoThumbnail
-              video={video}
-              alt={video.title}
-              className="h-full w-full object-cover"
-              loading="eager"
-              fallback={
-                <div className="h-full w-full flex flex-col items-center justify-center p-6 text-center bg-[radial-gradient(circle_at_center,rgba(225,29,72,0.18),transparent_70%)]">
-                  <div className="h-14 w-14 rounded-2xl bg-[#181B24] border border-white/10 flex items-center justify-center shadow-lg">
-                    <Film className="h-7 w-7 text-[#E11D48]" aria-hidden="true" />
-                  </div>
-                  <p className="mt-3 text-sm font-semibold text-white line-clamp-1">
-                    {video.title}
-                  </p>
-                  {metaLine && (
-                    <p className="mt-1 text-xs text-[#A1A1AA]">{metaLine}</p>
-                  )}
-                </div>
-              }
-            />
+        {playlist.length > 1 && (
+          <div className="absolute bottom-5 right-5 left-5 flex items-end justify-end gap-2 overflow-x-auto sm:bottom-7 sm:right-8 sm:left-auto sm:max-w-[52%] sm:gap-3 lg:right-10">
+            {playlist.map((item) => {
+              const selected = String(item.id) === String(video.id);
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onSelectVideo?.(item)}
+                  aria-label={`Feature ${item.title}`}
+                  aria-pressed={selected}
+                  className={`relative h-12 w-20 shrink-0 overflow-hidden rounded-md border-2 bg-[#151821] transition sm:h-14 sm:w-24 ${
+                    selected ? 'border-white shadow-lg shadow-black/40' : 'border-white/20 opacity-80 hover:opacity-100'
+                  }`}
+                >
+                  <VideoThumbnail
+                    video={item}
+                    alt=""
+                    className="h-full w-full object-cover"
+                    fallback={<div className="h-full w-full bg-[#20232D]" />}
+                  />
+                </button>
+              );
+            })}
           </div>
-        </div>
+        )}
       </div>
     </section>
   );
