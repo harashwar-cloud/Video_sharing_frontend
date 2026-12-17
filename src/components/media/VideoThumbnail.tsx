@@ -9,6 +9,7 @@ interface VideoThumbnailProps {
   alt: string;
   className?: string;
   loading?: 'lazy' | 'eager';
+  previewActive?: boolean;
   fallback: React.ReactNode;
 }
 
@@ -24,6 +25,7 @@ export const VideoThumbnail: React.FC<VideoThumbnailProps> = ({
   alt,
   className = 'h-full w-full object-cover',
   loading = 'lazy',
+  previewActive,
   fallback,
 }) => {
   const initialSrc = video.thumbnailUrl || null;
@@ -38,6 +40,7 @@ export const VideoThumbnail: React.FC<VideoThumbnailProps> = ({
   const [isHovered, setIsHovered] = useState(false);
   const [previewFailed, setPreviewFailed] = useState(false);
   const [authorizedPreviewUrl, setAuthorizedPreviewUrl] = useState<string | null>(null);
+  const isPreviewActive = previewActive ?? isHovered;
   const isDriveVideo = (video.source || '').toLowerCase() === 'drive' && Boolean(video.driveFileId);
   const previewUrl = isDriveVideo
     ? authorizedPreviewUrl
@@ -158,7 +161,7 @@ export const VideoThumbnail: React.FC<VideoThumbnailProps> = ({
 
   useEffect(() => {
     const previewVideo = previewVideoRef.current;
-    if (!isHovered || !previewVideo || !previewUrl || previewFailed) return;
+    if (!isPreviewActive || !previewVideo || !previewUrl || previewFailed) return;
 
     previewVideo.muted = true;
     previewVideo.currentTime = 0;
@@ -192,7 +195,7 @@ export const VideoThumbnail: React.FC<VideoThumbnailProps> = ({
       previewVideo.removeEventListener('error', handleError);
       previewVideo.pause();
     };
-  }, [isHovered, previewFailed, previewUrl]);
+  }, [isPreviewActive, previewFailed, previewUrl]);
 
   useEffect(() => {
     return () => {
@@ -245,7 +248,7 @@ export const VideoThumbnail: React.FC<VideoThumbnailProps> = ({
           onError={handleImageError}
         />
       )}
-      {isHovered && previewUrl && !previewFailed && (
+      {isPreviewActive && previewUrl && !previewFailed && (
         <video
           ref={previewVideoRef}
           src={previewUrl}

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Film, Globe, Play, Plus, Tv, Users } from 'lucide-react';
 import type { MediaVideoItem } from '../../context/MediaPlaybackContext';
 import { Button } from '../ui';
@@ -32,6 +32,8 @@ export const FeaturedVideoCard: React.FC<FeaturedVideoCardProps> = ({
   onPrimaryFallbackAction,
   onSecondaryFallbackAction,
 }) => {
+  const [heroHovered, setHeroHovered] = useState(false);
+
   if (!video) {
     return (
       <section className="relative overflow-hidden rounded-3xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-6 sm:p-8 lg:p-10">
@@ -103,10 +105,22 @@ export const FeaturedVideoCard: React.FC<FeaturedVideoCardProps> = ({
   return (
     <section
       className="relative isolate min-h-[420px] overflow-hidden rounded-3xl border border-white/10 bg-[#090B10] shadow-2xl sm:min-h-[500px]"
-      onMouseEnter={() => onHeroHoverChange?.(true)}
-      onMouseLeave={() => onHeroHoverChange?.(false)}
-      onFocus={() => onHeroHoverChange?.(true)}
-      onBlur={() => onHeroHoverChange?.(false)}
+      onMouseEnter={() => {
+        setHeroHovered(true);
+        onHeroHoverChange?.(true);
+      }}
+      onMouseLeave={() => {
+        setHeroHovered(false);
+        onHeroHoverChange?.(false);
+      }}
+      onFocus={() => {
+        setHeroHovered(true);
+        onHeroHoverChange?.(true);
+      }}
+      onBlur={() => {
+        setHeroHovered(false);
+        onHeroHoverChange?.(false);
+      }}
     >
       <div className="absolute inset-0" aria-hidden="true">
         <VideoThumbnail
@@ -114,6 +128,7 @@ export const FeaturedVideoCard: React.FC<FeaturedVideoCardProps> = ({
           alt=""
           className="h-full w-full object-cover"
           loading="eager"
+          previewActive={heroHovered}
           fallback={<div className="h-full w-full bg-[#151821]" />}
         />
       </div>
