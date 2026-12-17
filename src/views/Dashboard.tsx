@@ -3,7 +3,6 @@ import { useNavigate } from 'react-router-dom';
 import {
   Cloud,
   Film,
-  Globe,
   HardDrive,
   Plus,
   RefreshCw,
@@ -240,10 +239,12 @@ export const Dashboard: React.FC = () => {
                 Join by Code
               </Button>
             )}
-            <Button variant="secondary" size="sm" onClick={() => navigate('/rooms?tab=browser')}>
-              <Globe className="h-4 w-4 text-[#8B5CF6]" aria-hidden="true" />
-              Shared Browser
-            </Button>
+            {isAdmin && (
+              <Button variant="secondary" size="sm" onClick={() => navigate('/rooms?tab=join')}>
+                <Users className="h-4 w-4 text-[#8B5CF6]" aria-hidden="true" />
+                Join Room
+              </Button>
+            )}
             <Button
               variant="ghost"
               size="sm"
@@ -356,8 +357,8 @@ export const Dashboard: React.FC = () => {
             </div>
           ) : recentlyAddedVideos.length > 0 ? (
             <HorizontalMediaScroller
-              title={searchQuery.trim() ? `Search Results for "${searchQuery}"` : 'Recently Added'}
-              subtitle="Play immediately or start a synchronized Watch Together room"
+              title={searchQuery.trim() ? `Search Results for "${searchQuery}"` : 'Your Videos'}
+              subtitle="Browse your videos, switch posters, or start a synchronized Watch Together room"
               actionLabel="Browse Library"
               actionTo="/explore"
             >

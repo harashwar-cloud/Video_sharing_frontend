@@ -168,6 +168,19 @@ export const AppShell: React.FC<AppShellProps> = ({
     navigate('/');
   };
 
+  const handleHomeNavigation = (event?: React.MouseEvent<HTMLAnchorElement>) => {
+    if (pathname.startsWith('/room/')) {
+      const confirmed = window.confirm(
+        'You are still inside this watch room. Leave the room and return to Home? The host room will be ended when the host leaves.'
+      );
+      if (!confirmed) {
+        event?.preventDefault();
+        return false;
+      }
+    }
+    return true;
+  };
+
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const query = (onSearchChange ? searchValue : localSearch) || '';
@@ -289,6 +302,7 @@ export const AppShell: React.FC<AppShellProps> = ({
         )}
         <Link
           to="/dashboard"
+          onClick={handleHomeNavigation}
           aria-current={pathname === '/dashboard' ? 'page' : undefined}
           title="Home"
           className={`min-h-[40px] px-3 py-2 rounded-xl text-sm font-medium flex items-center gap-3 transition-colors ${
@@ -430,7 +444,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             className="hidden lg:inline-flex rounded-lg"
           />
 
-          <Link to="/dashboard" className="rounded-xl p-1" aria-label="Movbee Home">
+          <Link to="/dashboard" onClick={handleHomeNavigation} className="rounded-xl p-1" aria-label="Movbee Home">
             <BrandLogo size="sm" showTagline={false} />
           </Link>
         </div>
@@ -443,6 +457,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               <Link
                 key={to}
                 to={to}
+                onClick={to === '/dashboard' ? handleHomeNavigation : undefined}
                 aria-current={active ? 'page' : undefined}
                 className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
                   active
