@@ -178,7 +178,7 @@ export const VideoThumbnail: React.FC<VideoThumbnailProps> = ({
       void previewVideo.play().catch(() => setPreviewFailed(true));
     };
     const handleTimeUpdate = () => {
-      if (previewVideo.currentTime >= previewStartRef.current + 5) {
+      if (previewVideo.currentTime >= previewStartRef.current + 30) {
         previewVideo.pause();
       }
     };

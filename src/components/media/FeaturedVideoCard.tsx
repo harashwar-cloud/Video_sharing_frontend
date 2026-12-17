@@ -137,9 +137,9 @@ export const FeaturedVideoCard: React.FC<FeaturedVideoCardProps> = ({
         aria-hidden="true"
       />
 
-      <div className="relative flex min-h-[420px] flex-col justify-end p-6 sm:min-h-[500px] sm:p-9 lg:p-12">
+      <div className="relative z-20 flex min-h-[420px] flex-col justify-end p-6 sm:min-h-[500px] sm:p-9 lg:p-12">
         {/* Info & CTAs */}
-        <div className="max-w-2xl pb-20 sm:pb-24">
+        {!heroHovered && <div className="max-w-2xl pb-20 sm:pb-24">
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-[#E11D48]/15 border border-[#E11D48]/30 px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--mb-accent-primary)]">
               Featured in Library
@@ -180,17 +180,33 @@ export const FeaturedVideoCard: React.FC<FeaturedVideoCardProps> = ({
               </Button>
             )}
           </div>
-        </div>
+        </div>}
 
         {playlist.length > 1 && (
-          <div className="absolute bottom-5 right-5 left-5 flex items-end justify-end gap-2 overflow-x-auto sm:bottom-7 sm:right-8 sm:left-auto sm:max-w-[52%] sm:gap-3 lg:right-10">
+          <div
+            className="absolute bottom-5 right-5 left-5 z-30 flex items-end justify-start gap-2 overflow-x-auto overscroll-x-contain touch-pan-x pb-1 sm:bottom-7 sm:right-8 sm:left-auto sm:max-w-[62%] sm:justify-end sm:gap-3 lg:right-10"
+            onMouseEnter={() => {
+              setHeroHovered(false);
+              onHeroHoverChange?.(false);
+            }}
+            onMouseLeave={() => {
+              setHeroHovered(true);
+              onHeroHoverChange?.(true);
+            }}
+          >
             {playlist.map((item) => {
               const selected = String(item.id) === String(video.id);
               return (
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => onSelectVideo?.(item)}
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setHeroHovered(false);
+                    onHeroHoverChange?.(false);
+                    onSelectVideo?.(item);
+                  }}
                   aria-label={`Feature ${item.title}`}
                   aria-pressed={selected}
                   className={`relative h-12 w-20 shrink-0 overflow-hidden rounded-md border-2 bg-[#151821] transition sm:h-14 sm:w-24 ${

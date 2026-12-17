@@ -284,7 +284,7 @@ export const Dashboard: React.FC = () => {
         ) : (
           <FeaturedVideoCard
             video={featuredVideo}
-            playlist={recentlyAddedVideos.slice(0, 6)}
+            playlist={recentlyAddedVideos}
             isAdmin={isAdmin}
             onSelectVideo={(video) => setFeaturedVideoId(video.id)}
             onHeroHoverChange={setFeaturedHeroHovered}
