@@ -33,7 +33,6 @@ export const FeaturedVideoCard: React.FC<FeaturedVideoCardProps> = ({
   onSecondaryFallbackAction,
 }) => {
   const [heroHovered, setHeroHovered] = useState(false);
-  const [heroPreviewPlaying, setHeroPreviewPlaying] = useState(false);
 
   if (!video) {
     return (
@@ -130,7 +129,6 @@ export const FeaturedVideoCard: React.FC<FeaturedVideoCardProps> = ({
           className="h-full w-full object-cover"
           loading="eager"
           previewActive={heroHovered}
-          onPreviewStateChange={setHeroPreviewPlaying}
           fallback={<div className="h-full w-full bg-[#151821]" />}
         />
       </div>
@@ -141,7 +139,7 @@ export const FeaturedVideoCard: React.FC<FeaturedVideoCardProps> = ({
 
       <div className="relative z-20 flex min-h-[420px] flex-col justify-end p-6 sm:min-h-[500px] sm:p-9 lg:p-12">
         {/* Info & CTAs */}
-        {!heroPreviewPlaying && <div className="max-w-2xl pb-20 sm:pb-24">
+        <div className="max-w-2xl pb-20 sm:pb-24">
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-[#E11D48]/15 border border-[#E11D48]/30 px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--mb-accent-primary)]">
               Featured in Library
@@ -182,7 +180,7 @@ export const FeaturedVideoCard: React.FC<FeaturedVideoCardProps> = ({
               </Button>
             )}
           </div>
-        </div>}
+        </div>
 
         {playlist.length > 1 && (
           <div
