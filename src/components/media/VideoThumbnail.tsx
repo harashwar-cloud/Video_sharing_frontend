@@ -69,7 +69,7 @@ export const VideoThumbnail: React.FC<VideoThumbnailProps> = ({
   // Native video requests cannot attach the app's Bearer token. Create the same
   // short-lived, per-user Drive playback session used by the room player first.
   useEffect(() => {
-    if (!isDriveVideo || !video.driveFileId) {
+    if (!isPreviewActive || !isDriveVideo || !video.driveFileId) {
       setAuthorizedPreviewUrl(null);
       void previewProviderRef.current?.release();
       previewProviderRef.current = null;
@@ -103,11 +103,11 @@ export const VideoThumbnail: React.FC<VideoThumbnailProps> = ({
       }
       void provider.release();
     };
-  }, [isDriveVideo, video.driveFileId]);
+  }, [isDriveVideo, isPreviewActive, video.driveFileId]);
 
   // Generate a real poster from the video itself when no image thumbnail exists.
   useEffect(() => {
-    if (triedVideoFrame || !isVideoSource(video.source)) return;
+    if (triedVideoFrame || src || !isVideoSource(video.source)) return;
     const streamUrl = isDriveVideo ? authorizedPreviewUrl : resolveVideoStreamUrl(video);
     if (!streamUrl) return;
 
