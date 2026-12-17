@@ -64,7 +64,7 @@ export const VideoThumbnail: React.FC<VideoThumbnailProps> = ({
   // Native video requests cannot attach the app's Bearer token. Create the same
   // short-lived, per-user Drive playback session used by the room player first.
   useEffect(() => {
-    if (!isHovered || !isDriveVideo || !video.driveFileId) {
+    if (!isDriveVideo || !video.driveFileId) {
       setAuthorizedPreviewUrl(null);
       void previewProviderRef.current?.release();
       previewProviderRef.current = null;
@@ -98,12 +98,12 @@ export const VideoThumbnail: React.FC<VideoThumbnailProps> = ({
       }
       void provider.release();
     };
-  }, [isDriveVideo, isHovered, video.driveFileId]);
+  }, [isDriveVideo, video.driveFileId]);
 
   // Generate a real poster from the video itself when no image thumbnail exists.
   useEffect(() => {
     if (triedVideoFrame || !isVideoSource(video.source)) return;
-    const streamUrl = resolveVideoStreamUrl(video);
+    const streamUrl = isDriveVideo ? authorizedPreviewUrl : resolveVideoStreamUrl(video);
     if (!streamUrl) return;
 
     let cancelled = false;
@@ -124,7 +124,7 @@ export const VideoThumbnail: React.FC<VideoThumbnailProps> = ({
 
     frameVideo.onloadedmetadata = () => {
       const target = Number.isFinite(frameVideo.duration) && frameVideo.duration > 0
-        ? Math.min(frameVideo.duration * 0.3, 30)
+        ? frameVideo.duration * 0.4
         : 3;
       frameVideo.currentTime = target;
     };
@@ -154,7 +154,7 @@ export const VideoThumbnail: React.FC<VideoThumbnailProps> = ({
       frameVideo.removeAttribute('src');
       frameVideo.load();
     };
-  }, [src, triedVideoFrame, video]);
+  }, [authorizedPreviewUrl, isDriveVideo, src, triedVideoFrame, video]);
 
   useEffect(() => {
     const previewVideo = previewVideoRef.current;
@@ -166,7 +166,7 @@ export const VideoThumbnail: React.FC<VideoThumbnailProps> = ({
 
     const handleMetadata = () => {
       const start = Number.isFinite(previewVideo.duration) && previewVideo.duration > 0
-        ? Math.min(previewVideo.duration * 0.3, 30)
+        ? previewVideo.duration * 0.4
         : 3;
       previewStartRef.current = start;
       previewVideo.currentTime = start;
