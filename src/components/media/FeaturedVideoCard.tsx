@@ -14,6 +14,7 @@ interface FeaturedVideoCardProps {
   playlist?: MediaVideoItem[];
   isAdmin: boolean;
   onSelectVideo?: (video: MediaVideoItem) => void;
+  onHeroHoverChange?: (hovered: boolean) => void;
   onPlay?: (video: MediaVideoItem) => void;
   onWatchTogether?: (video: MediaVideoItem) => void;
   onPrimaryFallbackAction: () => void;
@@ -25,6 +26,7 @@ export const FeaturedVideoCard: React.FC<FeaturedVideoCardProps> = ({
   playlist = [],
   isAdmin,
   onSelectVideo,
+  onHeroHoverChange,
   onPlay,
   onWatchTogether,
   onPrimaryFallbackAction,
@@ -99,7 +101,13 @@ export const FeaturedVideoCard: React.FC<FeaturedVideoCardProps> = ({
   const isLocalOnly = (video.source || '').toLowerCase() === 'local';
 
   return (
-    <section className="relative isolate min-h-[420px] overflow-hidden rounded-3xl border border-white/10 bg-[#090B10] shadow-2xl sm:min-h-[500px]">
+    <section
+      className="relative isolate min-h-[420px] overflow-hidden rounded-3xl border border-white/10 bg-[#090B10] shadow-2xl sm:min-h-[500px]"
+      onMouseEnter={() => onHeroHoverChange?.(true)}
+      onMouseLeave={() => onHeroHoverChange?.(false)}
+      onFocus={() => onHeroHoverChange?.(true)}
+      onBlur={() => onHeroHoverChange?.(false)}
+    >
       <div className="absolute inset-0" aria-hidden="true">
         <VideoThumbnail
           video={video}

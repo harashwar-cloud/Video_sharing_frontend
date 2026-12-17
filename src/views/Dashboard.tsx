@@ -41,6 +41,7 @@ export const Dashboard: React.FC = () => {
   const [rooms, setRooms] = useState<RoomSummary[]>([]);
   const [videos, setVideos] = useState<MediaVideoItem[]>([]);
   const [featuredVideoId, setFeaturedVideoId] = useState<string | number | null>(null);
+  const [featuredHeroHovered, setFeaturedHeroHovered] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -154,6 +155,18 @@ export const Dashboard: React.FC = () => {
       setFeaturedVideoId(null);
     }
   }, [featuredVideoId, playableVideos]);
+
+  useEffect(() => {
+    if (featuredHeroHovered || recentlyAddedVideos.length < 2) return;
+    const timer = window.setInterval(() => {
+      const currentIndex = recentlyAddedVideos.findIndex(
+        (item) => String(item.id) === String(featuredVideo?.id)
+      );
+      const next = recentlyAddedVideos[(currentIndex + 1) % recentlyAddedVideos.length];
+      if (next) setFeaturedVideoId(next.id);
+    }, 10000);
+    return () => window.clearInterval(timer);
+  }, [featuredHeroHovered, featuredVideo?.id, recentlyAddedVideos]);
 
   const videoLookup = useMemo(() => {
     const map = new Map<string, MediaVideoItem>();
@@ -274,6 +287,7 @@ export const Dashboard: React.FC = () => {
             playlist={recentlyAddedVideos.slice(0, 6)}
             isAdmin={isAdmin}
             onSelectVideo={(video) => setFeaturedVideoId(video.id)}
+            onHeroHoverChange={setFeaturedHeroHovered}
             onPlay={handlePlayVideo}
             onWatchTogether={(video) => {
               setWatchTogetherVideo(video);
