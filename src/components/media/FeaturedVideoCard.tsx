@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { Film, Globe, Play, Plus, Tv, Users } from 'lucide-react';
 import type { MediaVideoItem } from '../../context/MediaPlaybackContext';
 import { Button } from '../ui';
@@ -15,6 +15,7 @@ interface FeaturedVideoCardProps {
   isAdmin: boolean;
   onSelectVideo?: (video: MediaVideoItem) => void;
   onHeroHoverChange?: (hovered: boolean) => void;
+  onPreviewComplete?: () => void;
   onPlay?: (video: MediaVideoItem) => void;
   onWatchTogether?: (video: MediaVideoItem) => void;
   onPrimaryFallbackAction: () => void;
@@ -27,13 +28,12 @@ export const FeaturedVideoCard: React.FC<FeaturedVideoCardProps> = ({
   isAdmin,
   onSelectVideo,
   onHeroHoverChange,
+  onPreviewComplete,
   onPlay,
   onWatchTogether,
   onPrimaryFallbackAction,
   onSecondaryFallbackAction,
 }) => {
-  const [heroHovered, setHeroHovered] = useState(false);
-
   if (!video) {
     return (
       <section className="relative overflow-hidden rounded-3xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-6 sm:p-8 lg:p-10">
@@ -106,19 +106,15 @@ export const FeaturedVideoCard: React.FC<FeaturedVideoCardProps> = ({
     <section
       className="relative isolate min-h-[420px] overflow-hidden rounded-3xl border border-white/10 bg-[#090B10] shadow-2xl sm:min-h-[500px]"
       onMouseEnter={() => {
-        setHeroHovered(true);
         onHeroHoverChange?.(true);
       }}
       onMouseLeave={() => {
-        setHeroHovered(false);
         onHeroHoverChange?.(false);
       }}
       onFocus={() => {
-        setHeroHovered(true);
         onHeroHoverChange?.(true);
       }}
       onBlur={() => {
-        setHeroHovered(false);
         onHeroHoverChange?.(false);
       }}
     >
@@ -128,7 +124,8 @@ export const FeaturedVideoCard: React.FC<FeaturedVideoCardProps> = ({
           alt=""
           className="h-full w-full object-cover"
           loading="eager"
-          previewActive={heroHovered}
+          previewActive
+          onPreviewComplete={onPreviewComplete}
           fallback={<div className="h-full w-full bg-[#151821]" />}
         />
       </div>
@@ -186,11 +183,9 @@ export const FeaturedVideoCard: React.FC<FeaturedVideoCardProps> = ({
           <div
             className="absolute bottom-5 right-5 left-5 z-30 flex items-end justify-start gap-2 overflow-x-auto overscroll-x-contain touch-pan-x pb-1 sm:bottom-7 sm:right-8 sm:left-auto sm:max-w-[62%] sm:justify-end sm:gap-3 lg:right-10"
             onMouseEnter={() => {
-              setHeroHovered(false);
               onHeroHoverChange?.(false);
             }}
             onMouseLeave={() => {
-              setHeroHovered(true);
               onHeroHoverChange?.(true);
             }}
           >
@@ -203,7 +198,6 @@ export const FeaturedVideoCard: React.FC<FeaturedVideoCardProps> = ({
                   onPointerDown={(event) => event.stopPropagation()}
                   onClick={(event) => {
                     event.stopPropagation();
-                    setHeroHovered(false);
                     onHeroHoverChange?.(false);
                     onSelectVideo?.(item);
                   }}

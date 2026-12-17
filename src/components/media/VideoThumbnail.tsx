@@ -11,6 +11,7 @@ interface VideoThumbnailProps {
   loading?: 'lazy' | 'eager';
   previewActive?: boolean;
   onPreviewStateChange?: (playing: boolean) => void;
+  onPreviewComplete?: () => void;
   fallback: React.ReactNode;
 }
 
@@ -28,6 +29,7 @@ export const VideoThumbnail: React.FC<VideoThumbnailProps> = ({
   loading = 'lazy',
   previewActive,
   onPreviewStateChange,
+  onPreviewComplete,
   fallback,
 }) => {
   const initialSrc = video.thumbnailUrl || null;
@@ -38,6 +40,7 @@ export const VideoThumbnail: React.FC<VideoThumbnailProps> = ({
   const objectUrlRef = useRef<string | null>(null);
   const previewVideoRef = useRef<HTMLVideoElement | null>(null);
   const previewStartRef = useRef(0);
+  const previewCompletedRef = useRef(false);
   const previewProviderRef = useRef<GoogleDrivePlaybackProvider | null>(null);
   const [isHovered, setIsHovered] = useState(false);
   const [previewFailed, setPreviewFailed] = useState(false);
@@ -170,6 +173,7 @@ export const VideoThumbnail: React.FC<VideoThumbnailProps> = ({
 
     previewVideo.muted = true;
     previewVideo.currentTime = 0;
+    previewCompletedRef.current = false;
     onPreviewStateChange?.(false);
 
     const handleMetadata = () => {
@@ -187,27 +191,34 @@ export const VideoThumbnail: React.FC<VideoThumbnailProps> = ({
           setPreviewFailed(true);
         });
     };
-    const handleTimeUpdate = () => {
-      if (previewVideo.currentTime >= previewStartRef.current + 30) {
-        previewVideo.pause();
-      }
+    const completePreview = () => {
+      if (previewCompletedRef.current) return;
+      previewCompletedRef.current = true;
+      previewVideo.pause();
+      onPreviewComplete?.();
     };
+    const handleTimeUpdate = () => {
+      if (previewVideo.currentTime >= previewStartRef.current + 30) completePreview();
+    };
+    const handleEnded = () => completePreview();
     const handleError = () => setPreviewFailed(true);
 
     previewVideo.addEventListener('loadedmetadata', handleMetadata);
     previewVideo.addEventListener('seeked', handleSeeked, { once: true });
     previewVideo.addEventListener('timeupdate', handleTimeUpdate);
+    previewVideo.addEventListener('ended', handleEnded);
     previewVideo.addEventListener('error', handleError);
     previewVideo.load();
     return () => {
       previewVideo.removeEventListener('loadedmetadata', handleMetadata);
       previewVideo.removeEventListener('seeked', handleSeeked);
       previewVideo.removeEventListener('timeupdate', handleTimeUpdate);
+      previewVideo.removeEventListener('ended', handleEnded);
       previewVideo.removeEventListener('error', handleError);
       previewVideo.pause();
       onPreviewStateChange?.(false);
     };
-  }, [isPreviewActive, onPreviewStateChange, previewFailed, previewUrl]);
+  }, [isPreviewActive, onPreviewComplete, onPreviewStateChange, previewFailed, previewUrl]);
 
   useEffect(() => {
     return () => {
