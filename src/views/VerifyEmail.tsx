@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate, Link, useLocation, useSearchParams } from 'react-router-dom';
-import { motion } from 'framer-motion';
-import { Mail, ArrowRight, CheckCircle2 } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Mail } from 'lucide-react';
 import { api, ApiError } from '../services/api';
 import { usePageMetadata } from '../hooks/usePageMetadata';
 import { sanitizeRedirectPath } from '../utils/roomAccess.ts';
@@ -11,7 +10,7 @@ import {
   validateEmailInput,
   validatePinInput,
 } from '../utils/authValidation.ts';
-import { AlertBanner, BrandLogo, Button, InputField } from '../components/ui';
+import { AlertBanner, BrandLogo, Button, InputField, ThemeToggleButton } from '../components/ui';
 
 export const VerifyEmail: React.FC = () => {
   const navigate = useNavigate();
@@ -32,7 +31,7 @@ export const VerifyEmail: React.FC = () => {
 
   usePageMetadata({
     title: 'Verify Your Email | Movbee',
-    description: 'Enter the 6-digit code sent to your email to finish creating your Movbee account.',
+    description: 'Enter the 6-digit OTP code sent to your email to activate your Movbee account.',
   });
 
   const [email, setEmail] = useState<string>(
@@ -80,14 +79,14 @@ export const VerifyEmail: React.FC = () => {
       const res = await api.verifyEmail({ email: normalizeEmailInput(email), pin });
       setVerifiedRole(res.role || 'ROLE_USER');
       setVerified(true);
-      setTimeout(() => {
+      window.setTimeout(() => {
         navigate(`/login${authRedirectQuery}`, {
           state: { from: redirectTarget },
           replace: true,
         });
-      }, 1800);
+      }, 1600);
     } catch (err: any) {
-      setError(err?.message || 'That code did not match. Please try again.');
+      setError(err?.message || 'Verification code did not match. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -121,116 +120,114 @@ export const VerifyEmail: React.FC = () => {
   };
 
   return (
-    <div className="min-h-dvh bg-[var(--mb-bg-canvas)] text-[var(--mb-text-primary)] flex flex-col items-center justify-center px-4 py-10">
-      <motion.div
-        initial={{ opacity: 0, y: 14 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
-        className="w-full max-w-md space-y-6"
-      >
-        <div className="flex flex-col items-center text-center space-y-3">
-          <Link to="/" className="rounded-xl p-1" aria-label="Movbee Home">
-            <BrandLogo size="lg" />
-          </Link>
-          <div>
-            <h1 className="text-2xl font-bold text-[var(--mb-text-primary)] tracking-tight">Verify your email</h1>
-            <p className="text-sm text-[var(--mb-text-muted)] mt-1">
-              Enter the verification code sent to your email.
-            </p>
-          </div>
-        </div>
-
-        <div className="bg-[var(--mb-bg-surface)] border border-[var(--mb-border-subtle)] rounded-3xl p-6 sm:p-8 shadow-2xl">
-          {verified ? (
-            <div className="text-center py-6 space-y-4">
-              <div className="w-12 h-12 bg-emerald-500/12 border border-emerald-500/30 text-emerald-500 rounded-full flex items-center justify-center mx-auto">
-                <CheckCircle2 className="w-6 h-6" aria-hidden="true" />
-              </div>
-              <h2 className="text-lg font-semibold text-[var(--mb-text-primary)]">
-                {verifiedRole === 'ROLE_ADMIN'
-                  ? 'Your Admin account has been created successfully.'
-                  : 'Your account has been created successfully.'}
-              </h2>
-              <p className="text-sm text-[var(--mb-text-muted)]">
-                Taking you to log in...
-              </p>
-              <Link
-                to={`/login${authRedirectQuery}`}
-                state={{ from: redirectTarget }}
-                className="inline-flex items-center gap-2 text-sm text-[var(--mb-accent-control)] hover:underline font-semibold"
-              >
-                Go to Log In <ArrowRight className="w-4 h-4" aria-hidden="true" />
-              </Link>
-            </div>
-          ) : (
-            <form onSubmit={handleVerify} className="space-y-4">
-              {error && <AlertBanner tone="error" message={error} onDismiss={() => setError('')} />}
-              {infoMessage && <AlertBanner tone="info" message={infoMessage} />}
-
-              <InputField
-                label="Email Address"
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@example.com"
-                leadingIcon={<Mail className="w-4 h-4" />}
-                disabled={loading}
-                autoComplete="email"
-                required
-              />
-
-              <InputField
-                label="Verification code"
-                type="text"
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                minLength={6}
-                maxLength={6}
-                pattern="[0-9]{6}"
-                value={pin}
-                onChange={(e) => setPin(sanitizePinInput(e.target.value))}
-                placeholder="000000"
-                helperText="Enter the verification code sent to your email."
-                className="text-center text-2xl font-mono tabular-nums tracking-[0.35em]"
-                disabled={loading}
-                required
-              />
-
-              <Button type="submit" variant="brand" fullWidth loading={loading}>
-                {loading ? 'Verifying...' : 'Verify & Complete'}
-                {!loading && <ArrowRight className="w-4 h-4" aria-hidden="true" />}
-              </Button>
-
-              <div className="pt-3 flex items-center justify-between text-xs text-[var(--mb-text-muted)] border-t border-[var(--mb-border-subtle)]">
-                <span>Didn&apos;t get the email?</span>
-                <button
-                  type="button"
-                  onClick={handleResend}
-                  disabled={resending || cooldown > 0}
-                  className="min-h-[36px] px-2 tabular-nums text-[var(--mb-accent-control)] hover:underline disabled:text-[var(--mb-text-placeholder)] font-semibold transition-colors disabled:cursor-not-allowed"
-                >
-                  {resending
-                    ? 'Sending...'
-                    : cooldown > 0
-                    ? `Resend Code (${cooldown}s)`
-                    : 'Resend Code'}
-                </button>
-              </div>
-            </form>
-          )}
-        </div>
-
-        <p className="text-center text-sm text-[var(--mb-text-muted)]">
-          Return to{' '}
+    <div className="min-h-dvh bg-[var(--mb-bg-canvas)] text-[var(--mb-text-primary)] flex flex-col">
+      <header className="h-14 px-4 sm:px-8 border-b border-[var(--mb-border-subtle)] bg-[var(--mb-bg-nav)] flex items-center justify-between">
+        <Link to="/" aria-label="Movbee Home" className="rounded-lg py-1">
+          <BrandLogo size="sm" />
+        </Link>
+        <div className="flex items-center gap-3">
+          <ThemeToggleButton />
           <Link
             to={`/login${authRedirectQuery}`}
-            state={{ from: redirectTarget }}
-            className="text-[var(--mb-accent-control)] hover:underline font-semibold transition-colors"
+            className="text-xs font-medium text-[var(--mb-text-secondary)] hover:text-[var(--mb-text-primary)]"
           >
-            Log in
+            Back to Sign In
           </Link>
-        </p>
-      </motion.div>
+        </div>
+      </header>
+
+      <main className="flex-1 flex items-center justify-center px-4 py-10">
+        <div className="w-full max-w-[420px] space-y-6">
+          <div className="space-y-1.5">
+            <h1 className="text-2xl font-semibold tracking-tight text-[var(--mb-text-primary)]">
+              Verify your email
+            </h1>
+            <p className="text-sm text-[var(--mb-text-muted)]">
+              Enter the 6-digit OTP code sent to your inbox to activate your account.
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-6">
+            {verified ? (
+              <div className="text-center py-6 space-y-4">
+                <div className="w-11 h-11 bg-[var(--mb-status-success-bg)] border border-[var(--mb-status-success-border)] text-[var(--mb-status-success)] rounded-full flex items-center justify-center mx-auto">
+                  <CheckCircle2 className="w-5 h-5" strokeWidth={1.75} aria-hidden="true" />
+                </div>
+                <h2 className="text-base font-semibold text-[var(--mb-text-primary)]">
+                  {verifiedRole === 'ROLE_ADMIN'
+                    ? 'Admin account verified and ready'
+                    : 'Account verified and ready'}
+                </h2>
+                <p className="text-xs text-[var(--mb-text-muted)]">
+                  Redirecting to Sign In...
+                </p>
+                <Link
+                  to={`/login${authRedirectQuery}`}
+                  state={{ from: redirectTarget }}
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--mb-accent-control)] hover:underline"
+                >
+                  Continue to Sign In
+                  <ArrowRight className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+                </Link>
+              </div>
+            ) : (
+              <form onSubmit={handleVerify} className="space-y-4">
+                {error && <AlertBanner tone="error" message={error} onDismiss={() => setError('')} />}
+                {infoMessage && <AlertBanner tone="info" message={infoMessage} />}
+
+                <InputField
+                  label="Email Address"
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@example.com"
+                  leadingIcon={<Mail className="w-4 h-4" strokeWidth={1.75} />}
+                  disabled={loading}
+                  autoComplete="email"
+                  required
+                />
+
+                <InputField
+                  label="6-digit OTP code"
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  minLength={6}
+                  maxLength={6}
+                  pattern="[0-9]{6}"
+                  value={pin}
+                  onChange={(e) => setPin(sanitizePinInput(e.target.value))}
+                  placeholder="000000"
+                  className="text-center text-2xl font-mono tabular-nums tracking-[0.35em]"
+                  disabled={loading}
+                  required
+                />
+
+                <Button type="submit" variant="brand" fullWidth loading={loading}>
+                  {loading ? 'Verifying...' : 'Verify & Activate'}
+                  {!loading && <ArrowRight className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />}
+                </Button>
+
+                <div className="pt-3 flex items-center justify-between text-xs text-[var(--mb-text-muted)] border-t border-[var(--mb-border-subtle)]">
+                  <span>Didn&apos;t receive a code?</span>
+                  <button
+                    type="button"
+                    onClick={handleResend}
+                    disabled={resending || cooldown > 0}
+                    className="min-h-[34px] px-2 tabular-nums text-[var(--mb-accent-control)] hover:underline disabled:text-[var(--mb-text-placeholder)] font-medium transition-colors disabled:cursor-not-allowed"
+                  >
+                    {resending
+                      ? 'Sending...'
+                      : cooldown > 0
+                      ? `Resend in ${cooldown}s`
+                      : 'Resend code'}
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
+      </main>
     </div>
   );
 };

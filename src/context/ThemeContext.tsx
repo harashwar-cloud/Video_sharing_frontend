@@ -32,7 +32,7 @@ function readInitialMode(): MovbeeColorMode {
   } catch {
     // Ignore storage read errors
   }
-  return 'dark';
+  return 'system';
 }
 
 function readInitialFamily(): MovbeeThemeFamily {
@@ -103,7 +103,7 @@ export const ThemeModeProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     }
     const metaThemeColor = document.querySelector('meta[name="theme-color"]');
     if (metaThemeColor) {
-      metaThemeColor.setAttribute('content', resolvedMode === 'light' ? '#f4f6fa' : '#090b10');
+      metaThemeColor.setAttribute('content', resolvedMode === 'light' ? '#f7f8fa' : '#0a0b0e');
     }
   }, [mode, resolvedMode]);
 

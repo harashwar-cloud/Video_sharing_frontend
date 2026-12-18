@@ -1,14 +1,13 @@
 import React, { useState } from 'react';
 import { useNavigate, Link, useLocation, useSearchParams } from 'react-router-dom';
-import { motion } from 'framer-motion';
-import { Key, User, Mail, ArrowRight, ShieldCheck, Users } from 'lucide-react';
+import { ArrowRight, Check, Key, Mail, ShieldCheck, User, Users } from 'lucide-react';
 import { SelectableCard } from '@astryxdesign/core/SelectableCard';
 import { SelectableCardGroup } from '@astryxdesign/core/SelectableCardGroup';
 import { api, setAuthData } from '../services/api';
 import { usePageMetadata } from '../hooks/usePageMetadata';
 import { sanitizeRedirectPath } from '../utils/roomAccess.ts';
 import { GoogleSignInButton } from '../components/GoogleSignInButton';
-import { AlertBanner, BrandLogo, Button, InputField } from '../components/ui';
+import { AlertBanner, BrandLogo, Button, InputField, ThemeToggleButton } from '../components/ui';
 import {
   buildVerifyEmailRoute,
   isAdminRole,
@@ -33,7 +32,7 @@ export const Register: React.FC = () => {
 
   usePageMetadata({
     title: 'Create Account | Movbee',
-    description: 'Create your Movbee account to watch together in sync.',
+    description: 'Create your Movbee account as a Viewer or Admin Host.',
   });
 
   const [accountType, setAccountType] = useState<AccountTypeOption>('VIEWER');
@@ -47,6 +46,13 @@ export const Register: React.FC = () => {
 
   const [linkChallenge, setLinkChallenge] = useState<GoogleAccountLinkChallenge | null>(null);
   const [linkPassword, setLinkPassword] = useState('');
+
+  const passwordRules = [
+    { label: '8+ characters', met: password.length >= 8 },
+    { label: 'Uppercase', met: /[A-Z]/.test(password) },
+    { label: 'Lowercase', met: /[a-z]/.test(password) },
+    { label: 'Number', met: /\d/.test(password) },
+  ];
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -95,7 +101,7 @@ export const Register: React.FC = () => {
   };
 
   const finishGoogleAuth = (res: AuthTokenResponse) => {
-    setAuthData(res.token, res.username, res.role);
+    setAuthData(res.token, res.username, res.role, res.isTeamMember);
     const destination = hasExplicitRedirect
       ? redirectTarget
       : isAdminRole(res.role)
@@ -144,222 +150,225 @@ export const Register: React.FC = () => {
   };
 
   return (
-    <div className="min-h-dvh bg-[var(--mb-bg-canvas)] text-[var(--mb-text-primary)] flex flex-col items-center justify-center px-4 py-10">
-      <motion.div
-        initial={{ opacity: 0, y: 14 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
-        className="w-full max-w-lg space-y-6"
-      >
-        <div className="flex flex-col items-center text-center space-y-3">
-          <Link to="/" className="rounded-xl p-1" aria-label="Movbee Home">
-            <BrandLogo size="lg" />
-          </Link>
-          <div>
-            <h1 className="text-2xl font-bold text-[var(--mb-text-primary)] tracking-tight">Create your account</h1>
-            <p className="text-sm text-[var(--mb-text-muted)] mt-1">Watch. Share. Connect.</p>
-          </div>
-        </div>
-
-        <div className="bg-[var(--mb-bg-surface)] border border-[var(--mb-border-subtle)] rounded-3xl p-6 sm:p-8 shadow-2xl space-y-5">
-          {error && <AlertBanner tone="error" message={error} onDismiss={() => setError('')} />}
-
-          {linkChallenge ? (
-            <form onSubmit={handleCompleteLink} className="space-y-4">
-              <AlertBanner
-                tone="info"
-                message={`An account for ${linkChallenge.email} (${linkChallenge.username}) already exists. Enter your Movbee password to connect Google Sign-In.`}
-              />
-
-              <InputField
-                label="Movbee password"
-                type="password"
-                value={linkPassword}
-                onChange={(e) => setLinkPassword(e.target.value)}
-                placeholder="Enter your password"
-                leadingIcon={<Key className="w-4 h-4" />}
-                disabled={loading}
-                autoComplete="current-password"
-                autoFocus
-                required
-              />
-
-              <div className="flex gap-3 pt-1">
-                <Button
-                  variant="secondary"
-                  className="flex-1"
-                  onClick={() => {
-                    setLinkChallenge(null);
-                    setLinkPassword('');
-                    setError('');
-                  }}
-                  disabled={loading}
-                >
-                  Cancel
-                </Button>
-                <Button type="submit" variant="primary" className="flex-1" loading={loading}>
-                  Connect Account
-                </Button>
-              </div>
-            </form>
-          ) : (
-            <>
-              {/* Selectable Account Type Cards powered by Astryx SelectableCardGroup */}
-              <SelectableCardGroup
-                label="Choose account type"
-                type="single"
-                orientation="horizontal"
-                value={accountType}
-                isDisabled={loading}
-                onChange={(next: string) => {
-                  if (next === 'VIEWER' || next === 'ADMIN') {
-                    setAccountType(next);
-                    setError('');
-                  }
-                }}
-                controlClassName="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full"
-              >
-                <SelectableCard value="VIEWER" label="Viewer" padding={3} className="w-full">
-                  <div className="flex flex-col gap-1.5">
-                    <span className="inline-flex items-center gap-2 text-sm font-bold text-[var(--mb-text-primary)]">
-                      <span
-                        className={`w-7 h-7 rounded-lg flex items-center justify-center ${
-                          accountType === 'VIEWER'
-                            ? 'bg-[var(--mb-accent-control)] text-white'
-                            : 'bg-[var(--mb-bg-elevated)] text-[var(--mb-text-muted)]'
-                        }`}
-                      >
-                        <Users className="w-4 h-4" aria-hidden="true" />
-                      </span>
-                      Viewer
-                    </span>
-                    <p className="text-xs text-[var(--mb-text-muted)] leading-relaxed">
-                      Standard account. Join rooms and watch videos.
-                    </p>
-                  </div>
-                </SelectableCard>
-
-                <SelectableCard value="ADMIN" label="Admin" padding={3} className="w-full">
-                  <div className="flex flex-col gap-1.5">
-                    <span className="inline-flex items-center gap-2 text-sm font-bold text-[var(--mb-text-primary)]">
-                      <span
-                        className={`w-7 h-7 rounded-lg flex items-center justify-center ${
-                          accountType === 'ADMIN'
-                            ? 'bg-[var(--mb-accent-primary)] text-white'
-                            : 'bg-[var(--mb-bg-elevated)] text-[var(--mb-text-muted)]'
-                        }`}
-                      >
-                        <ShieldCheck className="w-4 h-4" aria-hidden="true" />
-                      </span>
-                      Admin
-                    </span>
-                    <p className="text-xs text-[var(--mb-text-muted)] leading-relaxed">
-                      Administrator account. Manage users, rooms, and application settings.
-                    </p>
-                  </div>
-                </SelectableCard>
-              </SelectableCardGroup>
-
-              <form onSubmit={handleSubmit} className="space-y-4">
-                <InputField
-                  label="Full Name"
-                  type="text"
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                  placeholder="Enter your full name"
-                  leadingIcon={<User className="w-4 h-4" />}
-                  disabled={loading}
-                  autoComplete="name"
-                  required
-                />
-
-                <InputField
-                  label="Username"
-                  type="text"
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  placeholder="Choose a username"
-                  leadingIcon={<User className="w-4 h-4" />}
-                  disabled={loading}
-                  autoComplete="username"
-                  required
-                />
-
-                <InputField
-                  label="Email Address"
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="you@example.com"
-                  leadingIcon={<Mail className="w-4 h-4" />}
-                  disabled={loading}
-                  autoComplete="email"
-                  required
-                />
-
-                <InputField
-                  label="Password"
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Create a password"
-                  helperText="At least 8 characters with uppercase, lowercase, and a number."
-                  leadingIcon={<Key className="w-4 h-4" />}
-                  disabled={loading}
-                  autoComplete="new-password"
-                  required
-                />
-
-                <InputField
-                  label="Confirm Password"
-                  type="password"
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  placeholder="Re-enter your password"
-                  leadingIcon={<Key className="w-4 h-4" />}
-                  disabled={loading}
-                  autoComplete="new-password"
-                  required
-                />
-
-                <Button type="submit" variant="brand" fullWidth loading={loading}>
-                  {loading ? 'Creating Account...' : 'Create Account'}
-                  {!loading && <ArrowRight className="w-4 h-4" aria-hidden="true" />}
-                </Button>
-              </form>
-
-              <div className="relative flex items-center py-1">
-                <div className="flex-grow border-t border-[var(--mb-border-subtle)]" />
-                <span className="shrink mx-3 text-xs font-semibold text-[var(--mb-text-muted)]">OR</span>
-                <div className="flex-grow border-t border-[var(--mb-border-subtle)]" />
-              </div>
-
-              <GoogleSignInButton
-                onCredential={handleGoogleCredential}
-                onError={(msg) => setError(msg)}
-                disabled={loading}
-              />
-            </>
-          )}
-        </div>
-
-        <p className="text-center text-sm text-[var(--mb-text-muted)]">
-          Already have an account?{' '}
+    <div className="min-h-dvh bg-[var(--mb-bg-canvas)] text-[var(--mb-text-primary)] flex flex-col">
+      <header className="h-14 px-4 sm:px-8 border-b border-[var(--mb-border-subtle)] bg-[var(--mb-bg-nav)] flex items-center justify-between">
+        <Link to="/" aria-label="Movbee Home" className="rounded-lg py-1">
+          <BrandLogo size="sm" />
+        </Link>
+        <div className="flex items-center gap-3">
+          <ThemeToggleButton />
           <Link
             to={`/login${authRedirectQuery}`}
-            className="text-[var(--mb-accent-control)] hover:underline font-semibold transition-colors"
+            className="text-xs font-medium text-[var(--mb-text-secondary)] hover:text-[var(--mb-text-primary)] transition-colors"
           >
-            Log in
+            Sign In
           </Link>
-        </p>
+        </div>
+      </header>
 
-        <nav aria-label="Legal and Info" className="flex flex-wrap items-center justify-center gap-4 text-xs text-[var(--mb-text-muted)]">
-          <Link to="/about" className="hover:text-[var(--mb-text-primary)] transition-colors py-1">About Us</Link>
-          <Link to="/contact" className="hover:text-[var(--mb-text-primary)] transition-colors py-1">Contact Us</Link>
-          <Link to="/privacy-policy" className="hover:text-[var(--mb-text-primary)] transition-colors py-1">Privacy Policy</Link>
-          <Link to="/terms" className="hover:text-[var(--mb-text-primary)] transition-colors py-1">Terms</Link>
-        </nav>
-      </motion.div>
+      <main className="flex-1 flex items-center justify-center px-4 py-10">
+        <div className="w-full max-w-[480px] space-y-6">
+          <div className="space-y-1.5">
+            <h1 className="text-2xl font-semibold tracking-tight text-[var(--mb-text-primary)]">
+              Create your Movbee account
+            </h1>
+            <p className="text-sm text-[var(--mb-text-muted)]">
+              Choose Viewer to join watch rooms or Admin to host rooms and import media.
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-6 space-y-5">
+            {error && <AlertBanner tone="error" message={error} onDismiss={() => setError('')} />}
+
+            {linkChallenge ? (
+              <form onSubmit={handleCompleteLink} className="space-y-4">
+                <AlertBanner
+                  tone="info"
+                  message={`An account for ${linkChallenge.email} (${linkChallenge.username}) already exists. Enter your Movbee password to connect Google Sign-In.`}
+                />
+
+                <InputField
+                  label="Movbee password"
+                  type="password"
+                  value={linkPassword}
+                  onChange={(e) => setLinkPassword(e.target.value)}
+                  placeholder="Enter your password"
+                  leadingIcon={<Key className="w-4 h-4" strokeWidth={1.75} />}
+                  disabled={loading}
+                  autoComplete="current-password"
+                  autoFocus
+                  required
+                />
+
+                <div className="flex gap-2.5 pt-1">
+                  <Button
+                    variant="secondary"
+                    className="flex-1"
+                    onClick={() => {
+                      setLinkChallenge(null);
+                      setLinkPassword('');
+                      setError('');
+                    }}
+                    disabled={loading}
+                  >
+                    Cancel
+                  </Button>
+                  <Button type="submit" variant="primary" className="flex-1" loading={loading}>
+                    Connect Account
+                  </Button>
+                </div>
+              </form>
+            ) : (
+              <>
+                <SelectableCardGroup
+                  label="Choose account type"
+                  type="single"
+                  orientation="horizontal"
+                  value={accountType}
+                  isDisabled={loading}
+                  onChange={(next: string) => {
+                    if (next === 'VIEWER' || next === 'ADMIN') {
+                      setAccountType(next);
+                      setError('');
+                    }
+                  }}
+                  controlClassName="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full"
+                >
+                  <SelectableCard value="VIEWER" label="Viewer" padding={3} className="w-full">
+                    <div className="space-y-1">
+                      <span className="inline-flex items-center gap-2 text-sm font-semibold text-[var(--mb-text-primary)]">
+                        <Users className="w-4 h-4 text-[var(--mb-accent-control)]" strokeWidth={1.75} aria-hidden="true" />
+                        Viewer
+                      </span>
+                      <p className="text-xs text-[var(--mb-text-muted)] leading-relaxed">
+                        Join rooms, chat, and watch in sync.
+                      </p>
+                    </div>
+                  </SelectableCard>
+
+                  <SelectableCard value="ADMIN" label="Admin" padding={3} className="w-full">
+                    <div className="space-y-1">
+                      <span className="inline-flex items-center gap-2 text-sm font-semibold text-[var(--mb-text-primary)]">
+                        <ShieldCheck className="w-4 h-4 text-[var(--mb-accent-primary)]" strokeWidth={1.75} aria-hidden="true" />
+                        Admin
+                      </span>
+                      <p className="text-xs text-[var(--mb-text-muted)] leading-relaxed">
+                        Upload/import media, create rooms, and manage access.
+                      </p>
+                    </div>
+                  </SelectableCard>
+                </SelectableCardGroup>
+
+                <form onSubmit={handleSubmit} className="space-y-3.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <InputField
+                      label="Full Name"
+                      type="text"
+                      value={fullName}
+                      onChange={(e) => setFullName(e.target.value)}
+                      placeholder="Alex Mercer"
+                      leadingIcon={<User className="w-4 h-4" strokeWidth={1.75} />}
+                      disabled={loading}
+                      autoComplete="name"
+                      required
+                    />
+
+                    <InputField
+                      label="Username"
+                      type="text"
+                      value={username}
+                      onChange={(e) => setUsername(e.target.value)}
+                      placeholder="alex_mercer"
+                      leadingIcon={<User className="w-4 h-4" strokeWidth={1.75} />}
+                      disabled={loading}
+                      autoComplete="username"
+                      required
+                    />
+                  </div>
+
+                  <InputField
+                    label="Email Address"
+                    type="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="you@example.com"
+                    leadingIcon={<Mail className="w-4 h-4" strokeWidth={1.75} />}
+                    disabled={loading}
+                    autoComplete="email"
+                    required
+                  />
+
+                  <div className="space-y-2">
+                    <InputField
+                      label="Password"
+                      type="password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Create a strong password"
+                      leadingIcon={<Key className="w-4 h-4" strokeWidth={1.75} />}
+                      disabled={loading}
+                      autoComplete="new-password"
+                      required
+                    />
+                    <div className="flex flex-wrap gap-2 px-0.5">
+                      {passwordRules.map((rule) => (
+                        <span
+                          key={rule.label}
+                          className={`inline-flex items-center gap-1 text-[11px] ${
+                            rule.met ? 'text-[var(--mb-status-success)]' : 'text-[var(--mb-text-muted)]'
+                          }`}
+                        >
+                          <Check className="w-3 h-3" strokeWidth={2} aria-hidden="true" />
+                          {rule.label}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+
+                  <InputField
+                    label="Confirm Password"
+                    type="password"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder="Re-enter password"
+                    leadingIcon={<Key className="w-4 h-4" strokeWidth={1.75} />}
+                    disabled={loading}
+                    autoComplete="new-password"
+                    required
+                  />
+
+                  <Button type="submit" variant="brand" fullWidth loading={loading}>
+                    {loading ? 'Creating Account...' : 'Create Account'}
+                    {!loading && <ArrowRight className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />}
+                  </Button>
+                </form>
+
+                <div className="relative flex items-center py-0.5">
+                  <div className="flex-grow border-t border-[var(--mb-border-subtle)]" />
+                  <span className="shrink mx-3 text-[11px] font-medium text-[var(--mb-text-muted)]">or</span>
+                  <div className="flex-grow border-t border-[var(--mb-border-subtle)]" />
+                </div>
+
+                <GoogleSignInButton
+                  onCredential={handleGoogleCredential}
+                  onError={(msg) => setError(msg)}
+                  disabled={loading}
+                />
+              </>
+            )}
+          </div>
+
+          <p className="text-center text-xs text-[var(--mb-text-muted)]">
+            Already have an account?{' '}
+            <Link
+              to={`/login${authRedirectQuery}`}
+              className="text-[var(--mb-accent-control)] hover:underline font-medium"
+            >
+              Sign in
+            </Link>
+          </p>
+        </div>
+      </main>
     </div>
   );
 };

@@ -1648,12 +1648,12 @@ const SharedBrowserInner: React.FC<SharedBrowserProps> = ({
     >
       {/* Top Mode & Status Bar (collapsed in Focus Mode to maximize browser workspace) */}
       {!focusMode && (
-        <div className="glass-panel rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="bg-[var(--mb-bg-surface)] border border-[var(--mb-border-subtle)] rounded-xl p-3.5 sm:p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             {isYouTubeScope ? (
               <div className="flex items-center gap-2">
-                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-red-600/15 border border-red-500/30 text-red-300">
-                  <YouTubeIcon className="w-4 h-4 text-red-500" />
+                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-500/10 border border-rose-500/30 text-rose-500">
+                  <YouTubeIcon className="w-4 h-4 text-rose-500" />
                   YouTube Watch Session (Isolated)
                 </span>
                 {isHost && onCloseSession && (
@@ -1662,7 +1662,7 @@ const SharedBrowserInner: React.FC<SharedBrowserProps> = ({
                     onClick={handleCloseYouTubeSession}
                     disabled={busyAction}
                     title="Close YouTube session without closing Shared Browser"
-                    className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-900 hover:bg-red-500/15 border border-slate-700 hover:border-red-500/40 text-slate-300 hover:text-red-300 flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                    className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[var(--mb-bg-elevated)] hover:bg-rose-500/10 border border-[var(--mb-border-subtle)] hover:border-rose-500/40 text-[var(--mb-text-secondary)] hover:text-rose-500 flex items-center gap-1.5 transition-colors disabled:opacity-50"
                   >
                     <Power className="w-3.5 h-3.5" />
                     Close YouTube
@@ -1670,14 +1670,14 @@ const SharedBrowserInner: React.FC<SharedBrowserProps> = ({
                 )}
               </div>
             ) : (
-              <div className="inline-flex rounded-xl bg-[#090b10] border border-[#263044] p-1 gap-1">
+              <div className="inline-flex rounded-lg bg-[var(--mb-bg-elevated)] border border-[var(--mb-border-subtle)] p-1 gap-1">
                 <button
                   type="button"
                   onClick={() => handleModeSwitch('shared')}
-                  className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                  className={`min-h-[34px] px-3 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors ${
                     mode === 'shared'
-                      ? 'bg-[#2563eb] text-white'
-                      : 'text-[#94a3b8] hover:text-[#f8fafc]'
+                      ? 'bg-[var(--mb-accent-control)] text-white'
+                      : 'text-[var(--mb-text-muted)] hover:text-[var(--mb-text-primary)]'
                   }`}
                 >
                   <Users className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1686,10 +1686,10 @@ const SharedBrowserInner: React.FC<SharedBrowserProps> = ({
                 <button
                   type="button"
                   onClick={() => handleModeSwitch('private')}
-                  className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                  className={`min-h-[34px] px-3 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors ${
                     mode === 'private'
-                      ? 'bg-[#e11d48] text-white'
-                      : 'text-[#94a3b8] hover:text-[#f8fafc]'
+                      ? 'bg-[var(--mb-accent-primary)] text-white'
+                      : 'text-[var(--mb-text-muted)] hover:text-[var(--mb-text-primary)]'
                   }`}
                 >
                   <Lock className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1701,26 +1701,26 @@ const SharedBrowserInner: React.FC<SharedBrowserProps> = ({
             {/* Controller Indicator */}
             {mode !== 'private' ? (
               <span
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border ${
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border ${
                   canControl
-                    ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
-                    : 'bg-[#161b29] border-[#263044] text-[#cbd5e1]'
+                    ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-500'
+                    : 'bg-[var(--mb-bg-elevated)] border-[var(--mb-border-subtle)] text-[var(--mb-text-secondary)]'
                 }`}
               >
                 {canControl ? (
                   <>
-                    <MousePointerClick className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
+                    <MousePointerClick className="w-3.5 h-3.5 text-emerald-500" aria-hidden="true" />
                     You Control Browser
                   </>
                 ) : (
                   <>
-                    <Eye className="w-3.5 h-3.5 text-[#60a5fa]" aria-hidden="true" />
+                    <Eye className="w-3.5 h-3.5 text-[var(--mb-accent-control)]" aria-hidden="true" />
                     View Only — Controlled by {permissions?.controllerUsername || hostUsername}
                   </>
                 )}
               </span>
             ) : (
-              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border bg-[#e11d48]/10 border-[#e11d48]/30 text-rose-300">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border bg-rose-500/10 border-rose-500/30 text-rose-500">
                 <Lock className="w-3.5 h-3.5" aria-hidden="true" />
                 Isolated Private Session (Only You Can See This)
               </span>
@@ -1728,30 +1728,30 @@ const SharedBrowserInner: React.FC<SharedBrowserProps> = ({
           </div>
 
           {/* Protection & Browser Engine Badges */}
-          <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
-            <span className="px-2.5 py-1 rounded-lg bg-[#161b29] border border-[#263044] text-[#f8fafc] flex items-center gap-1.5">
-              <Globe className="w-3.5 h-3.5 text-[#60a5fa]" aria-hidden="true" />
+          <div className="flex flex-wrap items-center gap-1.5 text-xs tabular-nums">
+            <span className="px-2.5 py-1 rounded-md bg-[var(--mb-bg-elevated)] border border-[var(--mb-border-subtle)] text-[var(--mb-text-primary)] flex items-center gap-1.5">
+              <Globe className="w-3.5 h-3.5 text-[var(--mb-accent-control)]" aria-hidden="true" />
               Browser: {sessionState?.browserName || 'Google Chrome'}
               {sessionState?.browserVersion ? ` (${sessionState.browserVersion.split('.')[0]})` : ''}
             </span>
-            <span className="px-2.5 py-1 rounded-lg bg-[#161b29] border border-[#263044] text-[#f8fafc]">
+            <span className="px-2.5 py-1 rounded-md bg-[var(--mb-bg-elevated)] border border-[var(--mb-border-subtle)] text-[var(--mb-text-primary)]">
               Search: {sessionState?.searchEngine || 'Google Search'}
             </span>
-            <span className="px-2.5 py-1 rounded-lg bg-[#161b29] border border-[#263044] text-[#cbd5e1] flex items-center gap-1">
-              <Shield className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
+            <span className="px-2.5 py-1 rounded-md bg-[var(--mb-bg-elevated)] border border-[var(--mb-border-subtle)] text-[var(--mb-text-secondary)] flex items-center gap-1">
+              <Shield className="w-3.5 h-3.5 text-emerald-500" aria-hidden="true" />
               Ads: {sessionState?.adBlockingEnabled ?? true ? `On (${sessionState?.stats?.adsBlocked ?? 0})` : 'Off'}
             </span>
-            <span className="px-2.5 py-1 rounded-lg bg-[#161b29] border border-[#263044] text-[#cbd5e1]">
+            <span className="px-2.5 py-1 rounded-md bg-[var(--mb-bg-elevated)] border border-[var(--mb-border-subtle)] text-[var(--mb-text-secondary)]">
               Trackers: {sessionState?.trackerProtectionEnabled ?? true ? `On (${sessionState?.stats?.trackersBlocked ?? 0})` : 'Off'}
             </span>
-            <span className="px-2.5 py-1 rounded-lg bg-[#161b29] border border-[#263044] text-[#cbd5e1]">
+            <span className="px-2.5 py-1 rounded-md bg-[var(--mb-bg-elevated)] border border-[var(--mb-border-subtle)] text-[var(--mb-text-secondary)]">
               Pop-ups: {sessionState?.popupBlockingEnabled ?? true ? `Blocked (${sessionState?.stats?.popupsBlocked ?? 0})` : 'Off'}
             </span>
             <span
-              className={`px-2.5 py-1 rounded-lg border ${
+              className={`px-2.5 py-1 rounded-md border ${
                 canDownload
-                  ? 'bg-[#2563eb]/15 border-[#2563eb]/35 text-[#93c5fd]'
-                  : 'bg-[#161b29] border-[#263044] text-[#94a3b8]'
+                  ? 'bg-[var(--mb-accent-soft)] border-[var(--mb-accent-control)]/30 text-[var(--mb-accent-control)]'
+                  : 'bg-[var(--mb-bg-elevated)] border-[var(--mb-border-subtle)] text-[var(--mb-text-muted)]'
               }`}
             >
               Downloads: {canDownload ? 'Allowed' : 'Restricted'}
@@ -1764,10 +1764,10 @@ const SharedBrowserInner: React.FC<SharedBrowserProps> = ({
       {!focusMode && mode === 'shared' && permissions?.sharedLoginEnabled && (
         <div
           role="alert"
-          className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-start gap-2.5 text-xs text-amber-200"
+          className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-start gap-2.5 text-xs text-amber-500"
         >
-          <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-          <p>
+          <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+          <p className="text-[var(--mb-text-primary)]">
             <strong>Shared Login Active:</strong> Everyone in this watch room can see the logged-in
             website displayed in the shared browser viewport. Raw passwords and cookies remain inside
             the isolated browser worker, but do not enter sensitive personal data you do not wish to share visually.
@@ -1777,7 +1777,7 @@ const SharedBrowserInner: React.FC<SharedBrowserProps> = ({
 
       {/* Offline / Error Banners */}
       {(!wsConnected || !workerOnline) && (
-        <div className="p-2.5 sm:p-3.5 rounded-xl bg-slate-900/90 border border-amber-500/30 flex items-center gap-2.5 text-xs text-amber-300 shrink-0">
+        <div className="p-2.5 sm:p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center gap-2.5 text-xs text-amber-500 shrink-0">
           <WifiOff className="w-4 h-4 shrink-0" />
           <span>
             {workerNotice ||
@@ -1791,13 +1791,13 @@ const SharedBrowserInner: React.FC<SharedBrowserProps> = ({
       )}
 
       {errorMsg && (
-        <div className="p-2.5 sm:p-3 rounded-xl bg-red-500/10 border border-red-500/30 flex items-center justify-between gap-2 text-xs text-red-300 shrink-0">
+        <div className="p-2.5 sm:p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 flex items-center justify-between gap-2 text-xs text-rose-500 shrink-0">
           <span>{errorMsg}</span>
           <button
             type="button"
             onClick={() => setErrorMsg('')}
             aria-label="Dismiss browser error"
-            className="p-1 hover:text-white"
+            className="p-1 hover:opacity-80"
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -1809,7 +1809,7 @@ const SharedBrowserInner: React.FC<SharedBrowserProps> = ({
         className={`overflow-hidden ${
           focusMode
             ? 'flex-1 min-h-0 h-full w-full flex flex-col rounded-none border-0 bg-black'
-            : 'bg-[#111520] rounded-2xl border border-[#263044] shadow-2xl'
+            : 'mb-media-stage bg-[#0b0d12] rounded-xl border border-[var(--mb-border-subtle)]'
         }`}
       >
         {/* Tabs Strip (hidden in Fullscreen) */}
@@ -1967,9 +1967,9 @@ const SharedBrowserInner: React.FC<SharedBrowserProps> = ({
                     : 'Audio Connected (Click to mute)'
                   : 'Audio connecting...'
               }
-              className={`px-2 sm:px-2.5 py-1.5 sm:py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition-colors ${
+              className={`px-2 sm:px-2.5 py-1.5 sm:py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 border transition-colors ${
                 audioBlocked
-                  ? 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/40 text-amber-300 animate-pulse'
+                  ? 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/40 text-amber-300'
                   : audioMuted || !audioConnected
                   ? 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-400'
                   : 'bg-emerald-500/10 hover:bg-emerald-500/20 border-emerald-500/30 text-emerald-300'
@@ -2215,8 +2215,8 @@ const SharedBrowserInner: React.FC<SharedBrowserProps> = ({
 
       {/* Control / Policy / History / Downloads Management Panel (hidden in Focus Mode) */}
       {!focusMode && (
-      <div className="glass-panel rounded-2xl overflow-hidden">
-        <div role="tablist" aria-label="Shared browser management panels" className="flex flex-wrap border-b border-[#263044] bg-[#090b10] px-2 pt-2 gap-1">
+      <div className="bg-[var(--mb-bg-surface)] border border-[var(--mb-border-subtle)] rounded-xl overflow-hidden">
+        <div role="tablist" aria-label="Shared browser management panels" className="flex flex-wrap border-b border-[var(--mb-border-subtle)] bg-[var(--mb-bg-nav)] px-2 pt-2 gap-1">
           {[
             { id: 'permissions' as const, label: 'Controls & Protection', icon: Shield },
             { id: 'history' as const, label: 'Shared History', icon: History },
@@ -2228,10 +2228,10 @@ const SharedBrowserInner: React.FC<SharedBrowserProps> = ({
               role="tab"
               aria-selected={activeSubPanel === id}
               onClick={() => setActiveSubPanel(id)}
-              className={`min-h-[38px] px-3.5 py-2 rounded-t-xl text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+              className={`min-h-[36px] px-3.5 py-1.5 rounded-t-lg text-xs font-semibold flex items-center gap-1.5 transition-colors ${
                 activeSubPanel === id
-                  ? 'bg-[#161b29] text-[#f8fafc] border-t border-x border-[#263044]'
-                  : 'text-[#94a3b8] hover:text-[#f8fafc]'
+                  ? 'bg-[var(--mb-bg-surface)] text-[var(--mb-text-primary)] border-t border-x border-[var(--mb-border-subtle)]'
+                  : 'text-[var(--mb-text-muted)] hover:text-[var(--mb-text-primary)]'
               }`}
             >
               <Icon className="w-3.5 h-3.5" aria-hidden="true" />
@@ -2246,8 +2246,8 @@ const SharedBrowserInner: React.FC<SharedBrowserProps> = ({
               {/* Control & Download Permissions */}
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
-                  <h4 className="font-bold text-white flex items-center gap-1.5">
-                    <Users className="w-4 h-4 text-blue-400" />
+                  <h4 className="font-semibold text-[var(--mb-text-primary)] flex items-center gap-1.5">
+                    <Users className="w-4 h-4 text-[var(--mb-accent-control)]" />
                     Browser &amp; Download Permissions
                   </h4>
                   {isHost && permissions && permissions.controllerUsername !== hostUsername && (
@@ -2255,27 +2255,27 @@ const SharedBrowserInner: React.FC<SharedBrowserProps> = ({
                       type="button"
                       onClick={handleRevokeControl}
                       disabled={busyAction}
-                      className="px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-300 hover:bg-amber-500/25 font-semibold"
+                      className="px-2.5 py-1 rounded-md bg-amber-500/15 border border-amber-500/30 text-amber-500 hover:bg-amber-500/20 font-semibold"
                     >
                       Take Control Back
                     </button>
                   )}
                 </div>
 
-                <div className="p-3 rounded-xl bg-slate-900/70 border border-slate-800 flex items-center justify-between">
+                <div className="p-3 rounded-lg bg-[var(--mb-bg-elevated)] border border-[var(--mb-border-subtle)] flex items-center justify-between">
                   <div>
-                    <p className="font-semibold text-white">{hostUsername} (Host)</p>
-                    <p className="text-[11px] text-slate-400">Default control &amp; download privileges</p>
+                    <p className="font-semibold text-[var(--mb-text-primary)]">{hostUsername} (Host)</p>
+                    <p className="text-[11px] text-[var(--mb-text-muted)]">Default control &amp; download privileges</p>
                   </div>
                   {permissions?.controllerUsername === hostUsername && (
-                    <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 text-[10px] font-semibold">
+                    <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-500 text-[10px] font-semibold">
                       Controlling
                     </span>
                   )}
                 </div>
 
                 {otherParticipants.length === 0 ? (
-                  <p className="text-slate-500 text-[11px]">
+                  <p className="text-[var(--mb-text-muted)] text-[11px]">
                     No other participants in the room yet. Once someone joins, you can grant control or downloads here.
                   </p>
                 ) : (
@@ -2286,9 +2286,9 @@ const SharedBrowserInner: React.FC<SharedBrowserProps> = ({
                       return (
                         <div
                           key={member}
-                          className="p-3 rounded-xl bg-slate-900/60 border border-slate-800 flex flex-wrap items-center justify-between gap-2"
+                          className="p-3 rounded-lg bg-[var(--mb-bg-elevated)] border border-[var(--mb-border-subtle)] flex flex-wrap items-center justify-between gap-2"
                         >
-                          <span className="font-semibold text-slate-200">{member}</span>
+                          <span className="font-semibold text-[var(--mb-text-primary)]">{member}</span>
                           <div className="flex items-center gap-2">
                             {isHost ? (
                               <>
@@ -2297,7 +2297,7 @@ const SharedBrowserInner: React.FC<SharedBrowserProps> = ({
                                     type="button"
                                     onClick={handleRevokeControl}
                                     disabled={busyAction}
-                                    className="px-2.5 py-1 rounded-lg bg-red-500/15 border border-red-500/30 text-red-300 hover:bg-red-500/25 font-medium"
+                                    className="px-2.5 py-1 rounded-md bg-rose-500/10 border border-rose-500/30 text-rose-500 hover:bg-rose-500/20 font-medium"
                                   >
                                     Revoke Control
                                   </button>
@@ -2306,7 +2306,7 @@ const SharedBrowserInner: React.FC<SharedBrowserProps> = ({
                                     type="button"
                                     onClick={() => handleGrantControl(member)}
                                     disabled={busyAction}
-                                    className="px-2.5 py-1 rounded-lg bg-blue-600/20 border border-blue-500/30 text-blue-300 hover:bg-blue-600/30 font-medium"
+                                    className="px-2.5 py-1 rounded-md bg-[var(--mb-accent-soft)] border border-[var(--mb-accent-control)]/30 text-[var(--mb-accent-control)] hover:opacity-90 font-medium"
                                   >
                                     Grant Control
                                   </button>
@@ -2316,10 +2316,10 @@ const SharedBrowserInner: React.FC<SharedBrowserProps> = ({
                                   type="button"
                                   onClick={() => handleToggleDownloadPerm(member, !hasDownload)}
                                   disabled={busyAction}
-                                  className={`px-2.5 py-1 rounded-lg border font-medium ${
+                                  className={`px-2.5 py-1 rounded-md border font-medium ${
                                     hasDownload
-                                      ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
-                                      : 'bg-slate-800 border-slate-700 text-slate-300 hover:text-white'
+                                      ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-500'
+                                      : 'bg-[var(--mb-bg-surface)] border-[var(--mb-border-default)] text-[var(--mb-text-secondary)] hover:text-[var(--mb-text-primary)]'
                                   }`}
                                 >
                                   {hasDownload ? 'Download: Allowed' : 'Allow Download'}
@@ -2328,11 +2328,11 @@ const SharedBrowserInner: React.FC<SharedBrowserProps> = ({
                             ) : (
                               <>
                                 {isController && (
-                                  <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 text-[10px]">
+                                  <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-500 text-[10px]">
                                     Controlling
                                   </span>
                                 )}
-                                <span className="text-[10px] text-slate-400">
+                                <span className="text-[10px] text-[var(--mb-text-muted)]">
                                   {hasDownload ? 'Can Download' : 'No Download'}
                                 </span>
                               </>
@@ -2347,11 +2347,11 @@ const SharedBrowserInner: React.FC<SharedBrowserProps> = ({
 
               {/* Filtering & Shared Login Settings */}
               <div className="space-y-3">
-                <h4 className="font-bold text-white flex items-center gap-1.5">
-                  <Shield className="w-4 h-4 text-emerald-400" />
+                <h4 className="font-semibold text-[var(--mb-text-primary)] flex items-center gap-1.5">
+                  <Shield className="w-4 h-4 text-emerald-500" />
                   Protection &amp; Session Settings
                 </h4>
-                <p className="text-[11px] text-slate-400 leading-relaxed">
+                <p className="text-[11px] text-[var(--mb-text-muted)] leading-relaxed">
                   Filtering uses local EasyList/EasyPrivacy-style blocklists. It is best-effort:
                   some ads or trackers may still appear, and some sites may require Relaxed Compatibility mode.
                 </p>
@@ -2378,28 +2378,28 @@ const SharedBrowserInner: React.FC<SharedBrowserProps> = ({
                     return (
                       <label
                         key={item.key}
-                        className="flex items-center justify-between p-2.5 rounded-xl bg-slate-900/60 border border-slate-800 cursor-pointer"
+                        className="flex items-center justify-between p-2.5 rounded-lg bg-[var(--mb-bg-elevated)] border border-[var(--mb-border-subtle)] cursor-pointer"
                       >
-                        <span className="text-slate-200">{item.label}</span>
+                        <span className="text-[var(--mb-text-primary)]">{item.label}</span>
                         <input
                           type="checkbox"
                           checked={item.checked}
                           disabled={!editable || busyAction}
                           onChange={(e) => handleUpdatePolicy({ [item.key]: e.target.checked })}
-                          className="accent-blue-500 h-4 w-4"
+                          className="accent-[var(--mb-accent-control)] h-4 w-4"
                         />
                       </label>
                     );
                   })}
 
-                  <div className="flex items-center justify-between p-2.5 rounded-xl bg-slate-900/60 border border-slate-800">
-                    <span className="text-slate-200">Site Compatibility</span>
+                  <div className="flex items-center justify-between p-2.5 rounded-lg bg-[var(--mb-bg-elevated)] border border-[var(--mb-border-subtle)]">
+                    <span className="text-[var(--mb-text-primary)]">Site Compatibility</span>
                     <select
                       value={sessionState?.compatibilityMode || 'standard'}
                       disabled={!(isHost || mode === 'private') || busyAction}
                       onChange={(e) => handleUpdatePolicy({ compatibilityMode: e.target.value })}
                       aria-label="Site Compatibility Mode"
-                      className="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1 text-xs text-white"
+                      className="bg-[var(--mb-bg-input)] border border-[var(--mb-border-default)] rounded-md px-2.5 py-1 text-xs text-[var(--mb-text-primary)]"
                     >
                       <option value="standard">Standard Protection</option>
                       <option value="relaxed">Relaxed Compatibility</option>
@@ -2407,12 +2407,12 @@ const SharedBrowserInner: React.FC<SharedBrowserProps> = ({
                   </div>
 
                   {mode === 'shared' && (
-                    <label className="flex items-center justify-between p-2.5 rounded-xl bg-slate-900/60 border border-slate-800 cursor-pointer">
-                      <span className="text-slate-200 flex items-center gap-1.5">
+                    <label className="flex items-center justify-between p-2.5 rounded-lg bg-[var(--mb-bg-elevated)] border border-[var(--mb-border-subtle)] cursor-pointer">
+                      <span className="text-[var(--mb-text-primary)] flex items-center gap-1.5">
                         {permissions?.sharedLoginEnabled ? (
-                          <Unlock className="w-3.5 h-3.5 text-amber-400" />
+                          <Unlock className="w-3.5 h-3.5 text-amber-500" />
                         ) : (
-                          <Lock className="w-3.5 h-3.5 text-slate-400" />
+                          <Lock className="w-3.5 h-3.5 text-[var(--mb-text-muted)]" />
                         )}
                         Enable Shared Login Session (Host Only)
                       </span>
@@ -2436,8 +2436,8 @@ const SharedBrowserInner: React.FC<SharedBrowserProps> = ({
             <div className="space-y-3">
               <div className="flex items-center justify-between">
                 <div>
-                  <h4 className="font-bold text-white">Shared Room Browsing History</h4>
-                  <p className="text-[11px] text-slate-400">
+                  <h4 className="font-semibold text-[var(--mb-text-primary)]">Shared Room Browsing History</h4>
+                  <p className="text-[11px] text-[var(--mb-text-muted)]">
                     Private Login history is never included here. Query tokens and fragments are redacted.
                   </p>
                 </div>
@@ -2446,7 +2446,7 @@ const SharedBrowserInner: React.FC<SharedBrowserProps> = ({
                     type="button"
                     onClick={handleClearHistory}
                     disabled={busyAction}
-                    className="px-3 py-1.5 rounded-lg bg-red-500/15 border border-red-500/30 text-red-300 hover:bg-red-500/25 font-semibold flex items-center gap-1.5"
+                    className="px-3 py-1.5 rounded-md bg-rose-500/10 border border-rose-500/30 text-rose-500 hover:bg-rose-500/20 font-semibold flex items-center gap-1.5"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     Clear History
@@ -2455,23 +2455,23 @@ const SharedBrowserInner: React.FC<SharedBrowserProps> = ({
               </div>
 
               {mode === 'private' ? (
-                <p className="text-slate-400 py-4 text-center">
+                <p className="text-[var(--mb-text-muted)] py-4 text-center">
                   You are currently in Private Login mode. Switch to Shared Room Browser to view shared room history.
                 </p>
               ) : !sessionState?.history?.length ? (
-                <p className="text-slate-500 py-4 text-center">No shared browsing history yet.</p>
+                <p className="text-[var(--mb-text-muted)] py-4 text-center">No shared browsing history yet.</p>
               ) : (
                 <ul className="space-y-2 max-h-56 overflow-y-auto">
                   {sessionState.history.map((entry) => (
                     <li
                       key={entry.id}
-                      className="p-2.5 rounded-xl bg-slate-900/60 border border-slate-800 flex items-center justify-between gap-3"
+                      className="p-2.5 rounded-lg bg-[var(--mb-bg-elevated)] border border-[var(--mb-border-subtle)] flex items-center justify-between gap-3"
                     >
                       <div className="min-w-0">
-                        <p className="font-semibold text-white truncate">{entry.title}</p>
-                        <p className="text-[11px] text-blue-400 truncate font-mono">{entry.url}</p>
+                        <p className="font-semibold text-[var(--mb-text-primary)] truncate">{entry.title}</p>
+                        <p className="text-[11px] text-[var(--mb-accent-control)] truncate font-mono">{entry.url}</p>
                       </div>
-                      <div className="text-right shrink-0 text-[10px] text-slate-400">
+                      <div className="text-right shrink-0 text-[10px] text-[var(--mb-text-muted)]">
                         <p>by {entry.navigatedBy}</p>
                         <p>{new Date(entry.timestamp).toLocaleTimeString()}</p>
                       </div>
@@ -2485,31 +2485,31 @@ const SharedBrowserInner: React.FC<SharedBrowserProps> = ({
           {activeSubPanel === 'downloads' && (
             <div className="space-y-3">
               <div className="flex items-center justify-between">
-                <h4 className="font-bold text-white">Validated Browser Downloads</h4>
-                <span className="text-[11px] text-slate-400">
+                <h4 className="font-semibold text-[var(--mb-text-primary)]">Validated Browser Downloads</h4>
+                <span className="text-[11px] text-[var(--mb-text-muted)]">
                   Dangerous executables are blocked; max file size enforced by worker.
                 </span>
               </div>
 
               {downloadEvents.length === 0 ? (
-                <p className="text-slate-500 py-4 text-center">No download events in this session.</p>
+                <p className="text-[var(--mb-text-muted)] py-4 text-center">No download events in this session.</p>
               ) : (
                 <ul className="space-y-2 max-h-56 overflow-y-auto">
                   {downloadEvents.map((ev, idx) => (
                     <li
                       key={`${ev.filename}-${idx}`}
-                      className="p-3 rounded-xl bg-slate-900/60 border border-slate-800 flex items-center justify-between gap-3"
+                      className="p-3 rounded-lg bg-[var(--mb-bg-elevated)] border border-[var(--mb-border-subtle)] flex items-center justify-between gap-3"
                     >
                       <div className="min-w-0">
-                        <p className="font-semibold text-white truncate flex items-center gap-1.5">
+                        <p className="font-semibold text-[var(--mb-text-primary)] truncate flex items-center gap-1.5">
                           {ev.status === 'ready' ? (
-                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
                           ) : (
-                            <ShieldAlert className="w-3.5 h-3.5 text-red-400 shrink-0" />
+                            <ShieldAlert className="w-3.5 h-3.5 text-rose-500 shrink-0" />
                           )}
                           {ev.filename}
                         </p>
-                        <p className="text-[11px] text-slate-400 mt-0.5">
+                        <p className="text-[11px] text-[var(--mb-text-muted)] mt-0.5">
                           {ev.status === 'ready'
                             ? `Ready (${Math.round((ev.size || 0) / 1024)} KB) • Requested by ${ev.actor}`
                             : ev.reason || 'Download blocked'}
@@ -2519,7 +2519,7 @@ const SharedBrowserInner: React.FC<SharedBrowserProps> = ({
                         <button
                           type="button"
                           onClick={() => handleDownloadReadyFile(ev)}
-                          className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold shrink-0"
+                          className="px-3 py-1.5 rounded-md bg-[var(--mb-accent-control)] hover:opacity-90 text-white font-semibold shrink-0"
                         >
                           Save File
                         </button>

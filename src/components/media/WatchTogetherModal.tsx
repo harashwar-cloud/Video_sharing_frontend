@@ -125,7 +125,7 @@ export const WatchTogetherModal: React.FC<WatchTogetherModalProps> = ({
         {error && <AlertBanner tone="error">{error}</AlertBanner>}
 
         {isAdmin && (
-          <form onSubmit={handleCreateWithVideo} className="space-y-3 rounded-xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-muted)]/60 p-4">
+          <form onSubmit={handleCreateWithVideo} className="space-y-3 rounded-xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-muted)] p-4">
             <h3 className="text-sm font-semibold text-[var(--mb-text-primary)] flex items-center gap-2">
               <Plus className="h-4 w-4 text-[var(--mb-accent-primary)]" aria-hidden="true" />
               Create New Watch Room

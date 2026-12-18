@@ -84,24 +84,24 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({ onWatchTogether }) => {
       {/* Persistent Fixed Bottom Media Player Bar */}
       <aside
         aria-label="Persistent media player"
-        className="fixed bottom-0 inset-x-0 z-40 bg-[var(--mb-bg-nav)]/95 backdrop-blur-md border-t border-[var(--mb-border-subtle)] shadow-2xl"
+        className="fixed bottom-0 inset-x-0 z-40 bg-[var(--mb-bg-nav)]/95 backdrop-blur-md border-t border-[var(--mb-border-default)]"
       >
         {/* Top slim progress bar */}
-        <div className="h-1 w-full bg-[var(--mb-bg-elevated)] relative">
+        <div className="h-0.5 w-full bg-[var(--mb-bg-elevated)] relative">
           <div
-            className="h-full bg-gradient-to-r from-[#E11D48] to-[#8B5CF6] transition-[width] duration-150"
+            className="h-full bg-[var(--mb-accent-primary)] transition-[width] duration-150"
             style={{ width: `${progressPct}%` }}
           />
         </div>
 
-        <div className="max-w-[1920px] mx-auto px-3 sm:px-5 h-[64px] flex items-center justify-between gap-3">
+        <div className="max-w-[1600px] mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-3">
           {/* Left: Single Shared <video> Container + Title */}
           <div className="flex items-center gap-3 min-w-0 flex-1 sm:flex-initial sm:w-64 lg:w-80">
             <div
               className={
                 isExpanded
-                  ? 'mb-media-stage fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-[60] w-[min(92vw,880px)] bg-[#181B24] rounded-2xl overflow-hidden shadow-2xl border border-white/[0.12] flex flex-col'
-                  : 'mb-media-stage w-14 h-9 rounded-lg overflow-hidden bg-black border border-[var(--mb-border-subtle)] shrink-0 flex items-center justify-center'
+                  ? 'mb-media-stage fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-[60] w-[min(92vw,880px)] bg-[#14171e] rounded-xl overflow-hidden shadow-2xl border border-white/[0.14] flex flex-col'
+                  : 'mb-media-stage w-14 h-9 rounded-md overflow-hidden bg-black border border-[var(--mb-border-subtle)] shrink-0 flex items-center justify-center'
               }
             >
               {isExpanded && (

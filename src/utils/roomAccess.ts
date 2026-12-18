@@ -17,7 +17,32 @@ export interface ShareCopyResult {
 }
 
 const SAFE_ROOM_PATH_RE = /^\/room\/[A-Za-z0-9_-]{1,32}$/;
-const SAFE_APP_ROUTES = new Set(['/dashboard', '/import-source', '/explore', '/rooms', '/profile']);
+const SAFE_APP_ROUTES = new Set([
+  '/dashboard',
+  '/import-source',
+  '/explore',
+  '/recent',
+  '/rooms',
+  '/profile',
+]);
+
+export type RoomsIntent = 'create' | 'join' | 'browser';
+
+/**
+ * Resolve requested watchroom hub tab/action intent from query params and user role.
+ */
+export function resolveRoomsIntent(
+  searchParams: URLSearchParams,
+  isAdmin: boolean
+): RoomsIntent {
+  const tab = (searchParams.get('tab') || '').trim().toLowerCase();
+  const action = (searchParams.get('action') || '').trim().toLowerCase();
+  const candidate = tab || action;
+  if (candidate === 'browser') return 'browser';
+  if (candidate === 'join') return 'join';
+  if (candidate === 'create' && isAdmin) return 'create';
+  return isAdmin ? 'create' : 'join';
+}
 const justJoinedTimestamps = new Map<string, number>();
 
 /**

@@ -1,253 +1,189 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import {
-  Tv,
-  Zap,
-  MessageSquare,
-  MapPin,
-  BarChart,
-  Shield,
-  Film,
-  Users,
   CheckCircle2,
-  ArrowRight,
+  Globe,
+  HardDrive,
+  Lock,
+  MessageSquare,
+  ShieldCheck,
+  Tv,
+  Users,
 } from 'lucide-react';
 import { PublicLayout } from '../components/PublicLayout';
 import { PlaceholderValue } from '../components/PlaceholderValue';
 import { siteInfo } from '../config/siteInfo';
 import { usePageMetadata } from '../hooks/usePageMetadata';
 
-const PLATFORM_FEATURES = [
-  {
-    icon: <Tv className="w-6 h-6 text-blue-500" aria-hidden="true" />,
-    title: 'Host-Controlled Playback Sync',
-    description:
-      'Room hosts (Admin accounts) control play, pause, seek, and video selection. Connected participants receive frame synchronization events in real time.',
-  },
-  {
-    icon: <Zap className="w-6 h-6 text-purple-500" aria-hidden="true" />,
-    title: 'Real-Time WebSocket Messaging',
-    description:
-      'Built around STOMP over WebSockets with a FastAPI and MongoDB backend paired with a React frontend to coordinate room state, participant lists, and playback actions.',
-  },
-  {
-    icon: <Film className="w-6 h-6 text-indigo-500" aria-hidden="true" />,
-    title: 'Flexible Media & Local File Verification',
-    description:
-      'Supports server-hosted library uploads, public Google Drive folder imports, and local file synchronization verified via file name, size, duration, and SHA-256 checksums.',
-  },
-  {
-    icon: <MessageSquare className="w-6 h-6 text-emerald-500" aria-hidden="true" />,
-    title: 'Live Room Chat & Image Sharing',
-    description:
-      'Participants can exchange text messages, emoji reactions, typing indicators, and image attachments inside each watch room alongside chat history.',
-  },
-  {
-    icon: <MapPin className="w-6 h-6 text-pink-500" aria-hidden="true" />,
-    title: 'Opt-In Geospatial Viewer Map',
-    description:
-      'With explicit browser geolocation permission (or optional test preset locations), room members can display approximate coordinates on an interactive Leaflet map.',
-  },
-  {
-    icon: <BarChart className="w-6 h-6 text-amber-500" aria-hidden="true" />,
-    title: 'Room Analytics & Host Moderation',
-    description:
-      'Displays live active viewer counts, peak room attendance, average latency, playback status, and host moderation tools including participant removal.',
-  },
-];
-
-const WORKFLOW_STEPS = [
-  {
-    step: '01',
-    title: 'Create an Account & Choose a Role',
-    description:
-      'Register as a Viewer to join watch rooms using a 6-character access code, or as a Host/Admin to upload media, import public Google Drive folders, and create rooms.',
-  },
-  {
-    step: '02',
-    title: 'Select or Verify Your Video Source',
-    description:
-      'Hosts pick a video from the dashboard library or select a local video file. For local sync sessions, viewer files are verified client-side against metadata and SHA-256 checksums.',
-  },
-  {
-    step: '03',
-    title: 'Watch, Chat & Sync Together',
-    description:
-      'Once participants are ready, playback stays aligned across screens while everyone interacts in real-time chat and views live room status.',
-  },
-];
-
 export const AboutPage: React.FC = () => {
   usePageMetadata({
-    title: 'About Us | Movbee',
+    title: 'About Movbee | Movbee',
     description:
-      'Learn what Movbee is, its purpose as a synchronized video-sharing and co-watching platform, and the core features powering real-time watch rooms.',
+      'Learn about Movbee, our purpose, synchronized watch-together architecture, privacy model, and collaborative browsing.',
   });
+
+  const capabilities = [
+    {
+      icon: Tv,
+      title: 'Frame-Accurate Watch Together',
+      description:
+        'Hosts manage play, pause, seek, and media switches while viewers automatically stay aligned against server timestamps.',
+    },
+    {
+      icon: Globe,
+      title: 'Isolated Shared Browser',
+      description:
+        'Launch collaborative web browsing or YouTube viewing inside the room with explicit host permission controls.',
+    },
+    {
+      icon: HardDrive,
+      title: 'Google Drive Streaming & Fallback',
+      description:
+        'Connect Google Drive read-only or import shared folder links with range-request seeking and preview fallback.',
+    },
+    {
+      icon: ShieldCheck,
+      title: 'In-Browser Local File Verification',
+      description:
+        'Verify local copies via SHA-256 checksums, duration, and file size without transferring large media files through the server.',
+    },
+    {
+      icon: MessageSquare,
+      title: 'Real-Time Room Chat & Presence',
+      description:
+        'Message participants live with image sharing, emoji reactions, typing status, and optional opt-in map coordinates.',
+    },
+    {
+      icon: Lock,
+      title: 'Role & Access Isolation',
+      description:
+        'Separate Viewer, Room Host (Admin), and Movbee Team permissions keep room management and accounts strictly scoped.',
+    },
+  ];
 
   return (
     <PublicLayout>
-      <div className="max-w-6xl mx-auto px-6 py-12 sm:py-16 space-y-16">
-        {/* Hero / Overview */}
-        <article aria-labelledby="about-heading" className="space-y-6">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#e11d48]/12 border border-[#e11d48]/30 text-[#e11d48] text-xs font-semibold">
-            <Users className="w-3.5 h-3.5" aria-hidden="true" />
-            About Movbee
-          </div>
-
-          <h1
-            id="about-heading"
-            className="text-3xl sm:text-5xl font-extrabold tracking-tight text-[var(--mb-text-primary)] leading-tight max-w-3xl"
-          >
-            Synchronized Video Sharing Built for{' '}
-            <span className="text-[#e11d48]">
-              Shared Watch Experiences
-            </span>
+      <div className="max-w-5xl mx-auto px-4 sm:px-6 py-12 sm:py-16 space-y-14">
+        {/* Hero */}
+        <header className="space-y-4 max-w-3xl pb-8 border-b border-[var(--mb-border-subtle)]">
+          <p className="text-xs font-medium text-[var(--mb-accent-primary)]">About Movbee</p>
+          <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight text-[var(--mb-text-primary)]">
+            Synchronized group watching built for clarity, privacy, and control
           </h1>
-
-          <p className="text-base sm:text-lg text-[var(--mb-text-secondary)] leading-relaxed max-w-3xl">
-            Movbee is a web-based video-sharing and co-watching platform designed to help hosts
-            and viewers watch video content together in real time. Instead of manually counting down
-            to press play across separate devices, Movbee coordinates playback state through a
-            central host room so every connected participant stays aligned.
+          <p className="text-base text-[var(--mb-text-secondary)] leading-relaxed">
+            Movbee combines shared media rooms, isolated browser streaming, real-time messaging,
+            and verifiable local playback into one structured platform so distributed groups can watch
+            together without countdown guesswork.
           </p>
-        </article>
+        </header>
 
-        {/* Purpose Section */}
-        <section
-          aria-labelledby="purpose-heading"
-          className="bg-[var(--mb-bg-surface)] border border-[var(--mb-border-subtle)] rounded-3xl p-6 sm:p-10 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start"
-        >
-          <div className="lg:col-span-7 space-y-4">
-            <h2 id="purpose-heading" className="text-2xl font-bold text-[var(--mb-text-primary)]">
-              Our Purpose
-            </h2>
-            <p className="text-sm sm:text-base text-[var(--mb-text-secondary)] leading-relaxed">
-              Watching videos together remotely often suffers from playback drift, buffering delays,
-              and fragmented communication across separate chat apps. Movbee brings playback
-              coordination, media preparation, live room chat, and session visibility into one
-              streamlined web interface.
-            </p>
-            <p className="text-sm sm:text-base text-[var(--mb-text-secondary)] leading-relaxed">
-              The platform is structured around clear roles: <strong className="text-[var(--mb-text-primary)]">Room Hosts (Admin accounts)</strong>{' '}
-              upload or link videos, create invite-only rooms with 6-character room codes, and
-              manage room playback and participant access; <strong className="text-[var(--mb-text-primary)]">Viewers</strong> join rooms, confirm
-              playback readiness, and participate in synchronized viewing and discussion; and internal <strong className="text-[var(--mb-text-primary)]">Movbee Team</strong>{' '}
-              administrators manage platform-wide accounts.
+        {/* Purpose & Why Movbee Exists */}
+        <section className="grid grid-cols-1 md:grid-cols-2 gap-8">
+          <div className="space-y-3">
+            <h2 className="text-xl font-semibold text-[var(--mb-text-primary)]">Our Purpose</h2>
+            <p className="text-sm text-[var(--mb-text-secondary)] leading-relaxed">
+              Remote movie nights and collaborative media reviews usually fail in one of two ways:
+              heavy screen-sharing streams degrade quality, or manual play/pause countdowns drift apart
+              whenever one person buffers. Movbee coordinates timing cleanly on a shared clock so every
+              viewer stays together while preserving source quality.
             </p>
           </div>
 
-          <div className="lg:col-span-5 bg-[var(--mb-bg-elevated)] border border-[var(--mb-border-default)] rounded-2xl p-6 space-y-4">
-            <h3 className="text-sm font-semibold text-[var(--mb-accent-control)] flex items-center gap-2">
-              <Shield className="w-4 h-4" aria-hidden="true" />
-              Platform Principles
-            </h3>
-            <ul className="space-y-3 text-sm text-[var(--mb-text-secondary)]">
-              <li className="flex items-start gap-2.5">
+          <div className="space-y-3">
+            <h2 className="text-xl font-semibold text-[var(--mb-text-primary)]">Why Movbee Exists</h2>
+            <p className="text-sm text-[var(--mb-text-secondary)] leading-relaxed">
+              Teams and friends often juggle separate chat apps, cloud folders, and video tools just to
+              watch one clip together. Movbee unifies those pieces inside an access-controlled room with
+              clear roles for <strong className="text-[var(--mb-text-primary)] font-medium">Viewers</strong>,{' '}
+              <strong className="text-[var(--mb-text-primary)] font-medium">Room Hosts (Admins)</strong>, and{' '}
+              <strong className="text-[var(--mb-text-primary)] font-medium">Movbee Team</strong> operators.
+            </p>
+          </div>
+        </section>
+
+        {/* Main Platform Capabilities */}
+        <section className="space-y-6">
+          <div>
+            <h2 className="text-xl font-semibold text-[var(--mb-text-primary)]">
+              Main Platform Capabilities
+            </h2>
+            <p className="text-sm text-[var(--mb-text-muted)] mt-1">
+              Core building blocks powering every Movbee workspace and watch room.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {capabilities.map(({ icon: Icon, title, description }) => (
+              <article
+                key={title}
+                className="rounded-xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-5 space-y-2"
+              >
+                <Icon className="w-4 h-4 text-[var(--mb-text-secondary)]" strokeWidth={1.75} aria-hidden="true" />
+                <h3 className="text-sm font-semibold text-[var(--mb-text-primary)]">{title}</h3>
+                <p className="text-xs sm:text-sm text-[var(--mb-text-muted)] leading-relaxed">{description}</p>
+              </article>
+            ))}
+          </div>
+        </section>
+
+        {/* Watch-Together Experience + Privacy & Security */}
+        <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="lg:col-span-6 rounded-xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-6 space-y-3">
+            <div className="flex items-center gap-2 text-sm font-semibold text-[var(--mb-text-primary)]">
+              <Users className="w-4 h-4 text-[var(--mb-accent-primary)]" strokeWidth={1.75} aria-hidden="true" />
+              Watch-Together Experience
+            </div>
+            <p className="text-sm text-[var(--mb-text-secondary)] leading-relaxed">
+              Inside any room, participants can switch between synchronized video playback, Shared Browser
+              tabs, and the dedicated YouTube workspace without re-joining. Hosts can delegate temporary Full Access
+              to another room member or protect entry with a room password.
+            </p>
+          </div>
+
+          <div className="lg:col-span-6 rounded-xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-6 space-y-3">
+            <div className="flex items-center gap-2 text-sm font-semibold text-[var(--mb-text-primary)]">
+              <ShieldCheck className="w-4 h-4 text-[var(--mb-accent-control)]" strokeWidth={1.75} aria-hidden="true" />
+              Privacy, Security &amp; Product Benefits
+            </div>
+            <ul className="space-y-2 text-sm text-[var(--mb-text-secondary)]">
+              <li className="flex items-start gap-2">
                 <CheckCircle2 className="w-4 h-4 text-[var(--mb-status-success)] shrink-0 mt-0.5" aria-hidden="true" />
-                <span>Authenticated JWT sessions separating Viewers, Room Hosts, and Movbee internal team administrators.</span>
+                <span>Authenticated JWT sessions with email OTP verification and optional Google Sign-In.</span>
               </li>
-              <li className="flex items-start gap-2.5">
+              <li className="flex items-start gap-2">
                 <CheckCircle2 className="w-4 h-4 text-[var(--mb-status-success)] shrink-0 mt-0.5" aria-hidden="true" />
-                <span>Local video files stay on your device when using local file verification mode.</span>
+                <span>Uploaded and imported media stays scoped privately to its owner until chosen for a room.</span>
               </li>
-              <li className="flex items-start gap-2.5">
+              <li className="flex items-start gap-2">
                 <CheckCircle2 className="w-4 h-4 text-[var(--mb-status-success)] shrink-0 mt-0.5" aria-hidden="true" />
-                <span>Location sharing in watch rooms is strictly opt-in via browser permissions.</span>
+                <span>Location sharing is strictly opt-in via explicit browser permissions.</span>
               </li>
             </ul>
           </div>
         </section>
 
-        {/* Key Features */}
-        <section aria-labelledby="features-heading" className="space-y-8">
-          <div className="space-y-2">
-            <h2 id="features-heading" className="text-2xl sm:text-3xl font-bold text-[var(--mb-text-primary)]">
-              Core Platform Features
-            </h2>
-            <p className="text-sm sm:text-base text-[var(--mb-text-muted)] max-w-2xl">
-              Every capability below reflects the current Movbee frontend and WebSocket room
-              architecture.
+        {/* Operator & Footer Actions */}
+        <section className="rounded-xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1 text-sm">
+            <p className="font-semibold text-[var(--mb-text-primary)]">
+              Operated by <PlaceholderValue value={siteInfo.operatorName} />
+            </p>
+            <p className="text-xs text-[var(--mb-text-muted)]">
+              Questions or legal inquiries? Review our Privacy Policy or get in touch with support.
             </p>
           </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {PLATFORM_FEATURES.map((feature) => (
-              <div
-                key={feature.title}
-                className="bg-[var(--mb-bg-surface)] border border-[var(--mb-border-subtle)] p-6 rounded-2xl flex flex-col items-start gap-4 hover:border-[var(--mb-border-strong)] transition-colors"
-              >
-                <div className="p-3 bg-[var(--mb-bg-elevated)] border border-[var(--mb-border-default)] rounded-xl flex items-center justify-center">
-                  {feature.icon}
-                </div>
-                <div className="space-y-2">
-                  <h3 className="text-lg font-bold text-[var(--mb-text-primary)]">{feature.title}</h3>
-                  <p className="text-sm text-[var(--mb-text-secondary)] leading-relaxed">{feature.description}</p>
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-
-        {/* How It Works */}
-        <section aria-labelledby="how-it-works-heading" className="space-y-8">
-          <h2 id="how-it-works-heading" className="text-2xl sm:text-3xl font-bold text-[var(--mb-text-primary)]">
-            How Movbee Works
-          </h2>
-
-          <ol className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            {WORKFLOW_STEPS.map((item) => (
-              <li
-                key={item.step}
-                className="bg-[var(--mb-bg-surface)] border border-[var(--mb-border-subtle)] p-6 rounded-2xl space-y-3 flex flex-col justify-between"
-              >
-                <div className="space-y-3">
-                  <span className="inline-block font-mono text-xs font-bold text-[var(--mb-accent-control)] bg-[var(--mb-accent-soft)] border border-[var(--mb-accent-control)]/25 px-2.5 py-1 rounded-md">
-                    Step {item.step}
-                  </span>
-                  <h3 className="text-lg font-bold text-[var(--mb-text-primary)]">{item.title}</h3>
-                  <p className="text-sm text-[var(--mb-text-secondary)] leading-relaxed">{item.description}</p>
-                </div>
-              </li>
-            ))}
-          </ol>
-        </section>
-
-        {/* Operator & Transparency Box */}
-        <section
-          aria-labelledby="operator-heading"
-          className="bg-[var(--mb-bg-surface)] border border-[var(--mb-border-subtle)] rounded-2xl p-6 sm:p-8 flex flex-col md:flex-row md:items-center justify-between gap-6"
-        >
-          <div className="space-y-2 max-w-2xl">
-            <h2 id="operator-heading" className="text-xl font-bold text-[var(--mb-text-primary)]">
-              Platform Operation &amp; Policies
-            </h2>
-            <p className="text-sm text-[var(--mb-text-secondary)] leading-relaxed">
-              Movbee is operated by <PlaceholderValue value={siteInfo.operatorName} />. Review
-              our{' '}
-              <Link to="/privacy-policy" className="text-[var(--mb-accent-control)] hover:opacity-80 underline underline-offset-4">
-                Privacy Policy
-              </Link>{' '}
-              and{' '}
-              <Link to="/terms" className="text-[var(--mb-accent-control)] hover:opacity-80 underline underline-offset-4">
-                Terms and Conditions
-              </Link>{' '}
-              to learn how account data, uploaded media, and room interactions are handled.
-            </p>
-          </div>
-
-          <div className="flex flex-wrap gap-3 shrink-0">
+          <div className="flex flex-wrap items-center gap-3">
             <Link
               to="/contact"
-              className="min-h-11 inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[var(--mb-accent-primary)] hover:bg-[var(--mb-accent-primary-hover)] text-white text-sm font-semibold transition-colors shadow-sm"
+              className="min-h-[38px] inline-flex items-center px-4 py-2 rounded-lg bg-[var(--mb-accent-primary)] hover:bg-[var(--mb-accent-primary-hover)] text-white text-xs font-medium transition-colors"
             >
-              Contact Us
-              <ArrowRight className="w-4 h-4" aria-hidden="true" />
+              Contact Support
             </Link>
             <Link
-              to="/register"
-              className="min-h-11 inline-flex items-center px-5 py-2.5 rounded-xl bg-[var(--mb-bg-elevated)] border border-[var(--mb-border-default)] hover:border-[var(--mb-border-strong)] text-[var(--mb-text-primary)] text-sm font-semibold transition-colors"
+              to="/privacy-policy"
+              className="min-h-[38px] inline-flex items-center px-4 py-2 rounded-lg border border-[var(--mb-border-default)] bg-[var(--mb-bg-elevated)] text-[var(--mb-text-primary)] text-xs font-medium transition-colors"
             >
-              Create Account
+              Privacy Policy
             </Link>
           </div>
         </section>

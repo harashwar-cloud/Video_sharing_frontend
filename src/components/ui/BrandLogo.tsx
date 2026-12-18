@@ -8,20 +8,20 @@ interface BrandLogoProps {
 
 export const BrandMark: React.FC<{ size?: 'sm' | 'md' | 'lg' }> = ({ size = 'md' }) => {
   const boxClass =
-    size === 'lg' ? 'w-12 h-12 rounded-2xl' : size === 'sm' ? 'w-8 h-8 rounded-lg' : 'w-9 h-9 rounded-xl';
-  const iconClass = size === 'lg' ? 'w-6 h-6' : size === 'sm' ? 'w-4 h-4' : 'w-5 h-5';
+    size === 'lg' ? 'w-10 h-10 rounded-xl' : size === 'sm' ? 'w-7 h-7 rounded-lg' : 'w-8 h-8 rounded-[9px]';
+  const iconClass = size === 'lg' ? 'w-5 h-5' : size === 'sm' ? 'w-3.5 h-3.5' : 'w-4 h-4';
 
   return (
     <span
-      className={`${boxClass} bg-[#e11d48] text-white inline-flex items-center justify-center shrink-0 shadow-[0_6px_18px_rgba(225,29,72,0.3)]`}
+      className={`${boxClass} bg-[var(--mb-accent-primary)] text-white inline-flex items-center justify-center shrink-0 border border-black/10`}
       aria-hidden="true"
     >
       <svg className={iconClass} viewBox="0 0 24 24" fill="none">
         <path
-          d="M6.5 4.8c0-.95 1.04-1.53 1.85-1.03l11.2 6.85a1.2 1.2 0 0 1 0 2.06l-11.2 6.85A1.2 1.2 0 0 1 6.5 18.5V4.8Z"
+          d="M7 5.4c0-.88.96-1.42 1.72-.96l9.95 6.08a1.12 1.12 0 0 1 0 1.92L8.72 18.52A1.12 1.12 0 0 1 7 17.56V5.4Z"
           fill="currentColor"
         />
-        <circle cx="5" cy="19" r="1.75" fill="currentColor" opacity="0.85" />
+        <rect x="4" y="5.5" width="1.75" height="13" rx="0.875" fill="currentColor" opacity="0.8" />
       </svg>
     </span>
   );
@@ -32,16 +32,20 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
   showTagline = false,
   showText = true,
 }) => {
-  const textSize = size === 'lg' ? 'text-2xl' : size === 'sm' ? 'text-base' : 'text-xl';
+  const textSize = size === 'lg' ? 'text-xl' : size === 'sm' ? 'text-sm' : 'text-base';
 
   return (
-    <span className="inline-flex items-center gap-3 shrink-0">
+    <span className="inline-flex items-center gap-2.5 shrink-0">
       <BrandMark size={size} />
       {showText && (
         <span className="flex flex-col text-left leading-none">
-          <span className={`${textSize} font-bold tracking-tight text-[var(--mb-text-primary)]`}>Movbee</span>
+          <span className={`${textSize} font-semibold tracking-tight text-[var(--mb-text-primary)]`}>
+            Movbee
+          </span>
           {showTagline && (
-            <span className="text-xs text-[var(--mb-text-muted)] font-medium mt-1">Watch. Share. Connect.</span>
+            <span className="text-[11px] text-[var(--mb-text-muted)] font-normal mt-1">
+              Watch. Share. Connect.
+            </span>
           )}
         </span>
       )}

@@ -452,12 +452,12 @@ export const GoogleDriveBrowser: React.FC<GoogleDriveBrowserProps> = ({
           </Button>
         </div>
         {driveStatus?.connected && (
-          <label className="inline-flex items-center gap-2 text-xs text-[#A1A1AA] cursor-pointer">
+          <label className="inline-flex items-center gap-2 text-xs text-[var(--mb-text-muted)] cursor-pointer">
             <input
               type="checkbox"
               checked={preferPublicMode}
               onChange={(e) => setPreferPublicMode(e.target.checked)}
-              className="rounded border-white/20 bg-[#181B24] accent-[#E11D48]"
+              className="rounded border-[var(--mb-border-default)] bg-[var(--mb-bg-surface)] accent-[var(--mb-accent-primary)]"
             />
             <span>Browse anonymously via public folder mode (verifies public link permissions)</span>
           </label>
@@ -468,8 +468,8 @@ export const GoogleDriveBrowser: React.FC<GoogleDriveBrowserProps> = ({
         <div className="space-y-2.5">
           <AlertBanner tone="error" message={errorMsg} onDismiss={() => setErrorMsg(null)} />
           {!driveStatus?.connected && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#8B5CF6]/30 bg-[#8B5CF6]/10 px-4 py-2.5">
-              <p className="text-xs text-[#E4E4E7]">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-violet-500/30 bg-violet-500/10 px-4 py-2.5">
+              <p className="text-xs text-[var(--mb-text-primary)]">
                 Select which Google account to use in Google&apos;s sign-in popup to load private or shared Drive links automatically.
               </p>
               <Button
@@ -522,7 +522,7 @@ export const GoogleDriveBrowser: React.FC<GoogleDriveBrowserProps> = ({
                   </React.Fragment>
                 ))}
               </div>
-              <p className="text-[11px] text-[#71717A] font-mono truncate">
+              <p className="text-[11px] text-[var(--mb-text-muted)] font-mono truncate">
                 Folder ID: {currentFolder.folderId} · {videos.length} video
                 {videos.length === 1 ? '' : 's'}
                 {skippedUnsupportedCount > 0
@@ -551,7 +551,7 @@ export const GoogleDriveBrowser: React.FC<GoogleDriveBrowserProps> = ({
           <div className="flex flex-wrap items-center gap-2">
             <div className="flex-1 min-w-[200px] relative">
               <Search
-                className="w-3.5 h-3.5 text-[#71717A] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                className="w-3.5 h-3.5 text-[var(--mb-text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
                 aria-hidden="true"
               />
               <input
@@ -566,7 +566,7 @@ export const GoogleDriveBrowser: React.FC<GoogleDriveBrowserProps> = ({
                   }
                 }}
                 placeholder="Search videos in folder..."
-                className="w-full min-h-[38px] pl-9 pr-3 py-1.5 rounded-xl bg-[#181B24] border border-white/[0.08] text-xs text-white placeholder-[#71717A] focus:outline-none focus:border-blue-500/60"
+                className="w-full min-h-[38px] pl-9 pr-3 py-1.5 rounded-lg bg-[var(--mb-bg-input)] border border-[var(--mb-border-default)] text-xs text-[var(--mb-text-primary)] placeholder-[var(--mb-text-placeholder)] focus:outline-none focus:border-[var(--mb-focus-ring)]"
               />
             </div>
 
@@ -578,7 +578,7 @@ export const GoogleDriveBrowser: React.FC<GoogleDriveBrowserProps> = ({
                 setSortBy(next);
                 handleApplySearchAndSort(searchTerm, next, sortDir);
               }}
-              className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#181B24] border border-white/[0.08] text-xs text-white"
+              className="min-h-[38px] px-3 py-1.5 rounded-lg bg-[var(--mb-bg-input)] border border-[var(--mb-border-default)] text-xs text-[var(--mb-text-primary)]"
             >
               <option value="name">Sort: Name</option>
               <option value="size">Sort: File Size</option>
@@ -613,7 +613,7 @@ export const GoogleDriveBrowser: React.FC<GoogleDriveBrowserProps> = ({
           {/* Subfolders Strip */}
           {folders.length > 0 && (
             <div className="space-y-1.5">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#A1A1AA]">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--mb-text-muted)]">
                 Subfolders ({folders.length})
               </p>
               <div className="flex flex-wrap gap-2">
@@ -627,9 +627,9 @@ export const GoogleDriveBrowser: React.FC<GoogleDriveBrowserProps> = ({
                         resourceKey: currentFolder.resourceKey,
                       })
                     }
-                    className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#181B24] border border-white/[0.08] hover:border-blue-400/50 text-xs text-white transition-colors"
+                    className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[var(--mb-bg-surface)] border border-[var(--mb-border-subtle)] hover:border-[var(--mb-border-strong)] text-xs text-[var(--mb-text-primary)] transition-colors"
                   >
-                    <Folder className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
+                    <Folder className="w-3.5 h-3.5 text-amber-500" aria-hidden="true" />
                     <span className="truncate max-w-[180px]">{sub.name}</span>
                   </button>
                 ))}
@@ -639,8 +639,8 @@ export const GoogleDriveBrowser: React.FC<GoogleDriveBrowserProps> = ({
 
           {/* Video Files Grid/List */}
           {loadingFiles ? (
-            <div className="py-10 flex flex-col items-center justify-center gap-2 text-xs text-[#A1A1AA]">
-              <Loader2 className="w-6 h-6 animate-spin text-[#E11D48]" aria-hidden="true" />
+            <div className="py-10 flex flex-col items-center justify-center gap-2 text-xs text-[var(--mb-text-muted)]">
+              <Loader2 className="w-6 h-6 animate-spin text-[var(--mb-accent-primary)]" aria-hidden="true" />
               <span>Loading videos from Google Drive API...</span>
             </div>
           ) : videos.length === 0 ? (
@@ -693,7 +693,7 @@ export const GoogleDriveBrowser: React.FC<GoogleDriveBrowserProps> = ({
                           {vid.resolution && (
                             <>
                               <span>·</span>
-                              <span className="inline-flex items-center gap-1 text-blue-300">
+                              <span className="inline-flex items-center gap-1 text-[var(--mb-accent-control)]">
                                 <Monitor className="w-3 h-3" aria-hidden="true" />
                                 {vid.resolution}
                               </span>

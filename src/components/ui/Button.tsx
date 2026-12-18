@@ -25,18 +25,20 @@ const VARIANT_MAP: Record<ButtonVariant, AstryxButtonVariant> = {
 
 const VARIANT_UTILITIES: Record<ButtonVariant, string> = {
   brand:
-    'font-semibold rounded-xl shadow-sm bg-[var(--mb-accent-primary)] hover:bg-[var(--mb-accent-primary-hover)] text-[var(--mb-text-on-accent)]',
+    'font-medium rounded-[10px] bg-[var(--mb-accent-primary)] hover:bg-[var(--mb-accent-primary-hover)] text-[var(--mb-text-on-accent)] border border-transparent transition-colors',
   primary:
-    'font-semibold rounded-xl shadow-sm bg-[var(--mb-accent-control)] hover:bg-[var(--mb-accent-control-hover)] text-[var(--mb-text-on-accent)]',
-  secondary: 'font-semibold rounded-xl',
-  ghost: 'font-medium rounded-xl',
-  danger: 'font-semibold rounded-xl',
+    'font-medium rounded-[10px] bg-[var(--mb-accent-control)] hover:bg-[var(--mb-accent-control-hover)] text-[var(--mb-text-on-accent)] border border-transparent transition-colors',
+  secondary:
+    'font-medium rounded-[10px] bg-[var(--mb-bg-surface)] hover:bg-[var(--mb-bg-elevated)] text-[var(--mb-text-primary)] border border-[var(--mb-border-default)] transition-colors',
+  ghost:
+    'font-medium rounded-[10px] hover:bg-[var(--mb-bg-elevated)] text-[var(--mb-text-secondary)] hover:text-[var(--mb-text-primary)] transition-colors',
+  danger: 'font-medium rounded-[10px] transition-colors',
 };
 
 const SIZE_CLASSES: Record<ButtonSize, string> = {
-  sm: 'min-h-[36px] px-3 py-1.5 text-xs',
-  md: 'min-h-[44px] px-4 py-2.5 text-sm',
-  lg: 'min-h-[48px] px-6 py-3 text-base',
+  sm: 'min-h-[34px] px-3 py-1.5 text-xs',
+  md: 'min-h-[40px] px-4 py-2 text-sm',
+  lg: 'min-h-[44px] px-5 py-2.5 text-sm',
 };
 
 function extractTextContent(node: React.ReactNode): string {

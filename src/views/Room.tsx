@@ -5,14 +5,12 @@ import {
   Tv, Users, Send, Image, Smile, MapPin, BarChart2, MessageSquare,
   LogOut, Copy, Check, Play, CheckCircle2, Clock, Download, FolderOpen,
   RefreshCw, Film, ShieldCheck, ShieldX, Clapperboard, Monitor, Globe,
-  Share2, Lock, AlertCircle, ArrowLeft, Info, ChevronRight, MapPinOff, HardDrive,
-  Sun, Moon
+  Share2, Lock, AlertCircle, ArrowLeft, Info, ChevronRight, MapPinOff, HardDrive
 } from 'lucide-react';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Tab, TabList } from '@astryxdesign/core/TabList';
 import { useToast } from '@astryxdesign/core/Toast';
-import { useMovbeeTheme } from '../context/ThemeContext';
 import {
   AlertBanner,
   BrandLogo,
@@ -22,6 +20,7 @@ import {
   EmptyState,
   InputField,
   StatusBadge,
+  ThemeToggleButton,
   UserAvatar,
 } from '../components/ui';
 
@@ -113,7 +112,6 @@ export const Room: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const roomCode = normalizeRoomCode(code);
-  const { resolvedMode, toggleMode } = useMovbeeTheme();
   const showToast = useToast();
 
   const username = getUsername() || '';
@@ -204,7 +202,16 @@ export const Room: React.FC = () => {
 
   // UI state
   const [activeTab, setActiveTab] = useState<'chat' | 'members' | 'analytics' | 'map'>('chat');
-  const [workspaceMode, setWorkspaceMode] = useState<'video' | 'browser' | 'youtube'>('video');
+  const initialModeParam = new URLSearchParams(location.search).get('mode');
+  const [workspaceMode, setWorkspaceMode] = useState<'video' | 'browser' | 'youtube'>(
+    initialModeParam === 'browser' || initialModeParam === 'youtube' ? initialModeParam : 'video'
+  );
+  useEffect(() => {
+    const mode = new URLSearchParams(location.search).get('mode');
+    if (mode === 'browser' || mode === 'youtube' || mode === 'video') {
+      setWorkspaceMode(mode);
+    }
+  }, [location.search]);
   const [browserFocusMode, setBrowserFocusMode] = useState(false);
   const [roomJoined, setRoomJoined] = useState(false);
   const [joinPhase, setJoinPhase] = useState<'loading' | 'password_required' | 'not_found' | 'ended' | 'error' | 'joined'>('loading');
@@ -1687,41 +1694,39 @@ export const Room: React.FC = () => {
         <motion.div
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          className="w-full rounded-2xl overflow-hidden bg-[#111520] border border-[#263044] shadow-2xl"
+          className="w-full rounded-xl overflow-hidden bg-[var(--mb-bg-surface)] border border-[var(--mb-border-subtle)]"
         >
-          <div className="h-0.5 bg-gradient-to-r from-transparent via-[#e11d48]/70 to-[#2563eb]/70" />
-
           <div className="flex flex-col items-center justify-center py-16 sm:py-20 px-6 sm:px-8 text-center">
-            <div className="mb-6 w-20 h-20 rounded-2xl bg-[#161b29] border border-[#263044] flex items-center justify-center">
-              <Clapperboard className="w-9 h-9 text-[#94a3b8]" aria-hidden="true" />
+            <div className="mb-5 w-16 h-16 rounded-xl bg-[var(--mb-bg-elevated)] border border-[var(--mb-border-subtle)] flex items-center justify-center">
+              <Clapperboard className="w-8 h-8 text-[var(--mb-text-muted)]" aria-hidden="true" />
             </div>
 
-            <h3 className="text-xl font-bold text-[#f8fafc] tracking-tight mb-2.5">
-              {hasRoomFullAccess ? 'Choose a Movie to Broadcast' : 'No Movie Selected Yet'}
+            <h3 className="text-lg font-semibold text-[var(--mb-text-primary)] tracking-tight mb-2">
+              {hasRoomFullAccess ? 'Choose a Video to Broadcast' : 'No Video Selected Yet'}
             </h3>
-            <p className="text-sm text-[#94a3b8] max-w-md leading-relaxed">
+            <p className="text-sm text-[var(--mb-text-muted)] max-w-md leading-relaxed">
               {hasRoomFullAccess
-                ? 'Select a movie from the library or your device. Once ready, everyone watches together in sync.'
-                : 'The host has not chosen a movie yet. You will see it here as soon as it starts.'}
+                ? 'Select media from the library, Google Drive, or your device. Everyone in the room watches in sync.'
+                : 'The host has not chosen a video yet. Playback will appear here automatically once ready.'}
             </p>
 
             {hasRoomFullAccess ? (
-              <div className="mt-7">
+              <div className="mt-6">
                 <Button
                   type="button"
                   variant="brand"
                   size="lg"
                   onClick={() => setShowVideoModal(true)}
                 >
-                  <Film className="w-5 h-5" aria-hidden="true" />
-                  Browse Library
+                  <Film className="w-4 h-4" aria-hidden="true" />
+                  Select Media
                 </Button>
               </div>
             ) : (
-              <div className="mt-7">
+              <div className="mt-6">
                 <StatusBadge tone="info">
                   <Clock className="w-3.5 h-3.5" aria-hidden="true" />
-                  Waiting for host to select a movie...
+                  Waiting for host to select media...
                 </StatusBadge>
               </div>
             )}
@@ -2019,15 +2024,13 @@ export const Room: React.FC = () => {
         <motion.div
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          className="rounded-2xl overflow-hidden bg-[#111520] border border-[#263044] shadow-xl"
+          className="rounded-xl overflow-hidden bg-[var(--mb-bg-surface)] border border-[var(--mb-border-subtle)]"
         >
-          <div className="h-0.5 bg-gradient-to-r from-transparent via-[#2563eb]/60 to-[#e11d48]/60" />
-
           <div className="p-5 sm:p-6 space-y-5">
             {/* Movie info row */}
             <div className="flex items-start gap-4">
-              <div className="shrink-0 w-14 h-20 rounded-xl bg-[#161b29] border border-[#263044] flex items-center justify-center">
-                <Film className="w-6 h-6 text-[#e11d48]" aria-hidden="true" />
+              <div className="shrink-0 w-12 h-16 rounded-lg bg-[var(--mb-bg-elevated)] border border-[var(--mb-border-subtle)] flex items-center justify-center">
+                <Film className="w-5 h-5 text-[var(--mb-accent-primary)]" aria-hidden="true" />
               </div>
 
               <div className="flex-1 min-w-0">
@@ -2037,34 +2040,34 @@ export const Room: React.FC = () => {
                     <StatusBadge tone="neutral">Local Movie (Host Computer)</StatusBadge>
                   )}
                 </div>
-                <h3 className="text-base font-bold text-[#f8fafc] truncate">{vid.title}</h3>
+                <h3 className="text-base font-semibold text-[var(--mb-text-primary)] truncate">{vid.title}</h3>
                 {vid.description && (
-                  <p className="text-sm text-[#94a3b8] mt-1 line-clamp-2">{vid.description}</p>
+                  <p className="text-sm text-[var(--mb-text-muted)] mt-1 line-clamp-2">{vid.description}</p>
                 )}
 
                 {/* Metadata pills */}
                 <div className="flex flex-wrap items-center gap-2 mt-3 tabular-nums">
                   {vid.duration > 0 && (
-                    <span className="inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-lg bg-[#161b29] border border-[#263044] text-[#cbd5e1]">
-                      <Clock className="w-3.5 h-3.5 text-[#94a3b8]" aria-hidden="true" />
+                    <span className="inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-md bg-[var(--mb-bg-elevated)] border border-[var(--mb-border-subtle)] text-[var(--mb-text-secondary)]">
+                      <Clock className="w-3.5 h-3.5 text-[var(--mb-text-muted)]" aria-hidden="true" />
                       {formatDuration(vid.duration)}
                     </span>
                   )}
                   {vid.size > 0 && (
-                    <span className="inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-lg bg-[#161b29] border border-[#263044] text-[#cbd5e1]">
-                      <Download className="w-3.5 h-3.5 text-[#94a3b8]" aria-hidden="true" />
+                    <span className="inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-md bg-[var(--mb-bg-elevated)] border border-[var(--mb-border-subtle)] text-[var(--mb-text-secondary)]">
+                      <Download className="w-3.5 h-3.5 text-[var(--mb-text-muted)]" aria-hidden="true" />
                       {formatBytes(vid.size)}
                     </span>
                   )}
                   {vid.resolution && (
-                    <span className="inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-lg bg-[#161b29] border border-[#263044] text-[#cbd5e1]">
-                      <Monitor className="w-3.5 h-3.5 text-[#60a5fa]" aria-hidden="true" />
+                    <span className="inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-md bg-[var(--mb-bg-elevated)] border border-[var(--mb-border-subtle)] text-[var(--mb-text-secondary)]">
+                      <Monitor className="w-3.5 h-3.5 text-[var(--mb-accent-control)]" aria-hidden="true" />
                       {vid.resolution}
                     </span>
                   )}
                   {vid.checksum && (
-                    <span className="inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/25 text-emerald-300">
-                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
+                    <span className="inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-md bg-emerald-500/10 border border-emerald-500/25 text-emerald-500">
+                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" aria-hidden="true" />
                       SHA-256 Verified
                     </span>
                   )}
@@ -2073,21 +2076,21 @@ export const Room: React.FC = () => {
             </div>
 
             {/* Step instructions */}
-            <div className="flex items-start gap-3 px-4 py-3 rounded-xl bg-[#161b29] border border-[#263044]">
-              <Info className="w-4 h-4 text-[#60a5fa] shrink-0 mt-0.5" aria-hidden="true" />
-              <p className="text-xs text-[#cbd5e1] leading-relaxed">
+            <div className="flex items-start gap-3 px-4 py-3 rounded-lg bg-[var(--mb-bg-elevated)] border border-[var(--mb-border-subtle)]">
+              <Info className="w-4 h-4 text-[var(--mb-accent-control)] shrink-0 mt-0.5" aria-hidden="true" />
+              <p className="text-xs text-[var(--mb-text-secondary)] leading-relaxed">
                 {vid.source !== 'local' ? (
                   <>
-                    <strong className="text-[#f8fafc]">Step 1:</strong> Click{' '}
-                    <strong className="text-[#f8fafc]">Download Movie</strong> to save a copy
-                    locally. <strong className="text-[#f8fafc]">Step 2:</strong> Click{' '}
-                    <strong className="text-[#f8fafc]">Select Local Movie</strong> so Movbee can
+                    <strong className="text-[var(--mb-text-primary)]">Step 1:</strong> Click{' '}
+                    <strong className="text-[var(--mb-text-primary)]">Download Movie</strong> to save a copy
+                    locally. <strong className="text-[var(--mb-text-primary)]">Step 2:</strong> Click{' '}
+                    <strong className="text-[var(--mb-text-primary)]">Select Local Movie</strong> so Movbee can
                     verify frame-accurate sync.
                   </>
                 ) : (
                   <>
                     This movie is loaded from the host&apos;s computer. Click{' '}
-                    <strong className="text-[#f8fafc]">Select Local Movie</strong> to choose your
+                    <strong className="text-[var(--mb-text-primary)]">Select Local Movie</strong> to choose your
                     matching local copy for verification.
                   </>
                 )}
@@ -2141,10 +2144,10 @@ export const Room: React.FC = () => {
                   initial={{ opacity: 0, y: 6 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: -6 }}
-                  className="flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-[#161b29] border border-[#263044]"
+                  className="flex items-center gap-2.5 px-3.5 py-2 rounded-lg bg-[var(--mb-bg-elevated)] border border-[var(--mb-border-subtle)]"
                 >
-                  <FolderOpen className="w-4 h-4 shrink-0 text-amber-400" aria-hidden="true" />
-                  <span className="text-xs font-mono truncate text-[#cbd5e1]">
+                  <FolderOpen className="w-4 h-4 shrink-0 text-amber-500" aria-hidden="true" />
+                  <span className="text-xs font-mono truncate text-[var(--mb-text-secondary)]">
                     {selectedFileName}
                   </span>
                 </motion.div>
@@ -2161,8 +2164,8 @@ export const Room: React.FC = () => {
                   exit={{ opacity: 0, y: -8 }}
                   className={`rounded-xl overflow-hidden border ${
                     verificationStatus === 'correct'
-                      ? 'border-emerald-500/35 bg-emerald-950/20'
-                      : 'border-rose-500/35 bg-rose-950/20'
+                      ? 'border-emerald-500/35 bg-emerald-500/5'
+                      : 'border-rose-500/35 bg-rose-500/5'
                   }`}
                 >
                   <div
@@ -2173,21 +2176,21 @@ export const Room: React.FC = () => {
                     }`}
                   >
                     {verificationStatus === 'correct' ? (
-                      <ShieldCheck className="w-6 h-6 text-emerald-400 shrink-0" aria-hidden="true" />
+                      <ShieldCheck className="w-6 h-6 text-emerald-500 shrink-0" aria-hidden="true" />
                     ) : (
-                      <ShieldX className="w-6 h-6 text-rose-400 shrink-0" aria-hidden="true" />
+                      <ShieldX className="w-6 h-6 text-rose-500 shrink-0" aria-hidden="true" />
                     )}
                     <div>
                       <p
-                        className={`text-sm font-bold ${
-                          verificationStatus === 'correct' ? 'text-emerald-300' : 'text-rose-300'
+                        className={`text-sm font-semibold ${
+                          verificationStatus === 'correct' ? 'text-emerald-500' : 'text-rose-500'
                         }`}
                       >
                         {verificationStatus === 'correct'
                           ? 'Correct Movie Selected'
                           : 'Wrong Movie Selected'}
                       </p>
-                      <p className="text-xs text-[#94a3b8] mt-0.5">
+                      <p className="text-xs text-[var(--mb-text-muted)] mt-0.5">
                         {verificationStatus === 'correct'
                           ? 'Verification passed — ready for synchronized playback'
                           : 'Please choose the file that matches the host selection.'}
@@ -2196,24 +2199,24 @@ export const Room: React.FC = () => {
                   </div>
 
                   {verificationStatus === 'wrong' && (
-                    <div className="px-4 sm:px-5 py-3 space-y-1.5 bg-rose-950/30 border-b border-rose-500/15">
-                      <p className="text-xs font-bold text-rose-300">Failed verification checks:</p>
-                      <ul className="text-xs space-y-1 list-disc pl-4 text-[#cbd5e1] tabular-nums">
+                    <div className="px-4 sm:px-5 py-3 space-y-1.5 bg-rose-500/10 border-b border-rose-500/20">
+                      <p className="text-xs font-semibold text-rose-500">Failed verification checks:</p>
+                      <ul className="text-xs space-y-1 list-disc pl-4 text-[var(--mb-text-secondary)] tabular-nums">
                         {!verificationDetails.nameMatch && (
                           <li>
-                            <span className="text-rose-300 font-semibold">File name mismatch:</span>{' '}
+                            <span className="text-rose-500 font-semibold">File name mismatch:</span>{' '}
                             Does not match &ldquo;{room?.currentVideo?.title}&rdquo;
                           </li>
                         )}
                         {!verificationDetails.sizeMatch && (
                           <li>
-                            <span className="text-rose-300 font-semibold">File size mismatch:</span>{' '}
+                            <span className="text-rose-500 font-semibold">File size mismatch:</span>{' '}
                             Expected within 1% of {formatBytes(room?.currentVideo?.size || 0)}
                           </li>
                         )}
                         {!verificationDetails.durationMatch && (
                           <li>
-                            <span className="text-rose-300 font-semibold">Duration mismatch:</span>{' '}
+                            <span className="text-rose-500 font-semibold">Duration mismatch:</span>{' '}
                             Expected within 2s of {formatDuration(room?.currentVideo?.duration || 0)}
                           </li>
                         )}
@@ -2221,7 +2224,7 @@ export const Room: React.FC = () => {
                     </div>
                   )}
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-px bg-[#263044]">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-px bg-[var(--mb-border-subtle)]">
                     {[
                       {
                         label: 'File Name',
@@ -2253,25 +2256,25 @@ export const Room: React.FC = () => {
                           ]
                         : []),
                     ].map(({ label, value, match }) => (
-                      <div key={label} className="px-4 py-3 bg-[#111520]">
-                        <p className="text-xs font-medium text-[#94a3b8] mb-0.5">{label}</p>
+                      <div key={label} className="px-4 py-3 bg-[var(--mb-bg-surface)]">
+                        <p className="text-xs font-medium text-[var(--mb-text-muted)] mb-0.5">{label}</p>
                         <div className="flex items-center gap-1.5">
                           <span
                             className={`text-xs font-mono truncate tabular-nums ${
                               match === true
-                                ? 'text-emerald-300'
+                                ? 'text-emerald-500'
                                 : match === false
-                                  ? 'text-rose-300'
-                                  : 'text-[#cbd5e1]'
+                                  ? 'text-rose-500'
+                                  : 'text-[var(--mb-text-secondary)]'
                             }`}
                           >
                             {value}
                           </span>
                           {match === true && (
-                            <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" aria-hidden="true" />
+                            <Check className="w-3.5 h-3.5 text-emerald-500 shrink-0" aria-hidden="true" />
                           )}
                           {match === false && (
-                            <ShieldX className="w-3.5 h-3.5 text-rose-400 shrink-0" aria-hidden="true" />
+                            <ShieldX className="w-3.5 h-3.5 text-rose-500 shrink-0" aria-hidden="true" />
                           )}
                         </div>
                       </div>
@@ -2291,22 +2294,22 @@ export const Room: React.FC = () => {
               initial={{ opacity: 0, y: -6 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -6 }}
-              className={`p-5 rounded-2xl border ${
+              className={`p-5 rounded-xl border ${
                 viewerReadyStatus?.allReady
-                  ? 'bg-emerald-950/20 border-emerald-500/35'
-                  : 'bg-[#111520] border-[#263044]'
+                  ? 'bg-emerald-500/5 border-emerald-500/35'
+                  : 'bg-[var(--mb-bg-surface)] border-[var(--mb-border-subtle)]'
               }`}
             >
               <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                 <div className="flex items-center gap-2.5">
                   {viewerReadyStatus?.allReady ? (
-                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" />
+                    <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" aria-hidden="true" />
                   ) : (
-                    <Clock className="w-4 h-4 text-[#60a5fa] shrink-0" aria-hidden="true" />
+                    <Clock className="w-4 h-4 text-[var(--mb-accent-control)] shrink-0" aria-hidden="true" />
                   )}
                   <span
                     className={`text-sm font-semibold ${
-                      viewerReadyStatus?.allReady ? 'text-emerald-300' : 'text-[#e2e8f0]'
+                      viewerReadyStatus?.allReady ? 'text-emerald-500' : 'text-[var(--mb-text-primary)]'
                     }`}
                   >
                     {viewerReadyStatus?.allReady
@@ -2328,20 +2331,20 @@ export const Room: React.FC = () => {
                   {viewerReadyStatus.viewers.map((v) => (
                     <div
                       key={v.username}
-                      className={`inline-flex items-center gap-2 text-xs px-3 py-1.5 rounded-xl border ${
+                      className={`inline-flex items-center gap-2 text-xs px-3 py-1.5 rounded-lg border ${
                         v.isReady
-                          ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-300'
-                          : 'bg-[#161b29] border-[#263044] text-[#cbd5e1]'
+                          ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-500'
+                          : 'bg-[var(--mb-bg-elevated)] border-[var(--mb-border-subtle)] text-[var(--mb-text-secondary)]'
                       }`}
                     >
                       <span
                         className={`w-2 h-2 rounded-full shrink-0 ${
-                          v.isReady ? 'bg-emerald-400' : 'bg-amber-400'
+                          v.isReady ? 'bg-emerald-500' : 'bg-amber-500'
                         }`}
                         aria-hidden="true"
                       />
                       <span className="font-semibold">{v.username}</span>
-                      <span className="text-[#94a3b8]">
+                      <span className="text-[var(--mb-text-muted)]">
                         {v.isReady
                           ? v.username === room?.creator?.username
                             ? 'Host Ready'
@@ -2420,35 +2423,35 @@ export const Room: React.FC = () => {
 
   if (joinPhase !== 'joined') {
     return (
-      <div className="min-h-screen bg-[#090b10] text-[#f8fafc] flex flex-col items-center justify-center p-4 sm:p-6">
+      <div className="min-h-screen bg-[var(--mb-bg-canvas)] text-[var(--mb-text-primary)] flex flex-col items-center justify-center p-4 sm:p-6">
         <div className="mb-6">
           <BrandLogo size="sm" showTagline={false} />
         </div>
-        <div className="w-full max-w-md p-6 sm:p-8 rounded-2xl bg-[#111520] border border-[#263044] shadow-2xl space-y-6">
+        <div className="w-full max-w-md p-6 sm:p-8 rounded-xl bg-[var(--mb-bg-surface)] border border-[var(--mb-border-subtle)] space-y-6">
           {joinPhase === 'loading' && (
             <div className="text-center space-y-4 py-4">
-              <RefreshCw className="w-8 h-8 text-[#60a5fa] animate-spin mx-auto" aria-hidden="true" />
-              <h1 className="text-lg font-bold text-[#f8fafc] tabular-nums">
+              <RefreshCw className="w-8 h-8 text-[var(--mb-accent-control)] animate-spin mx-auto" aria-hidden="true" />
+              <h1 className="text-lg font-semibold text-[var(--mb-text-primary)] tabular-nums">
                 Joining Watchroom {roomCode}
               </h1>
-              <p className="text-sm text-[#94a3b8]">Verifying room status and membership...</p>
+              <p className="text-sm text-[var(--mb-text-muted)]">Verifying room status and membership...</p>
             </div>
           )}
 
           {joinPhase === 'password_required' && (
             <form onSubmit={handlePasswordJoinSubmit} className="space-y-5">
               <div className="flex items-center gap-3">
-                <div className="p-2.5 bg-amber-500/10 border border-amber-500/30 rounded-xl text-amber-400">
+                <div className="p-2.5 bg-amber-500/10 border border-amber-500/30 rounded-lg text-amber-500">
                   <Lock className="w-5 h-5" aria-hidden="true" />
                 </div>
                 <div>
-                  <h1 className="text-lg font-bold text-[#f8fafc]">Password Required</h1>
-                  <p className="text-xs text-[#94a3b8] font-mono tabular-nums">
+                  <h1 className="text-lg font-semibold text-[var(--mb-text-primary)]">Password Required</h1>
+                  <p className="text-xs text-[var(--mb-text-muted)] font-mono tabular-nums">
                     Room Code: {roomCode}
                   </p>
                 </div>
               </div>
-              <p className="text-sm text-[#cbd5e1] leading-relaxed">
+              <p className="text-sm text-[var(--mb-text-secondary)] leading-relaxed">
                 This room is password-protected. Enter the room password provided by the host to join.
               </p>
               {roomPasswordError && (
@@ -2532,7 +2535,7 @@ export const Room: React.FC = () => {
     >
       {/* Header (hidden in Shared Browser Focus Mode to maximize browser workspace) */}
       {!isBrowserFocus && (
-        <header className="px-4 sm:px-6 py-3 bg-[var(--mb-bg-nav)]/95 border-b border-[var(--mb-border-subtle)] backdrop-blur-md flex flex-wrap justify-between items-center gap-3 z-40">
+        <header className="min-h-14 px-4 sm:px-5 py-2.5 bg-[var(--mb-bg-nav)] border-b border-[var(--mb-border-subtle)] flex flex-wrap justify-between items-center gap-3 z-40">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -2544,12 +2547,12 @@ export const Room: React.FC = () => {
               <BrandLogo size="sm" showText={false} showTagline={false} />
             </button>
             <div className="min-w-0">
-              <h1 className="text-sm sm:text-base font-bold text-[var(--mb-text-primary)] leading-tight truncate">
+              <h1 className="text-sm sm:text-base font-semibold text-[var(--mb-text-primary)] leading-tight truncate">
                 {room ? room.name : 'Movbee Watchroom'}
               </h1>
               <div className="flex flex-wrap items-center gap-2 mt-1">
-                <span className="text-xs font-semibold bg-[var(--mb-bg-surface)] px-2 py-0.5 border border-[var(--mb-border-subtle)] rounded-md font-mono text-[var(--mb-accent-secondary)] tabular-nums">
-                  CODE: {roomCode}
+                <span className="text-xs font-medium bg-[var(--mb-bg-surface)] px-2 py-0.5 border border-[var(--mb-border-subtle)] rounded-md font-mono text-[var(--mb-text-secondary)] tabular-nums">
+                  {roomCode}
                 </span>
                 <IconButton
                   icon={
@@ -2568,13 +2571,13 @@ export const Room: React.FC = () => {
                 <button
                   type="button"
                   onClick={handleShareRoomLink}
-                  className="min-h-[32px] px-2.5 py-1 bg-[var(--mb-accent-soft)] hover:opacity-90 border border-[var(--mb-accent-control)]/35 text-[var(--mb-accent-control)] rounded-lg transition-colors text-xs font-semibold inline-flex items-center gap-1.5"
+                  className="h-7 px-2.5 bg-[var(--mb-bg-elevated)] hover:border-[var(--mb-border-strong)] border border-[var(--mb-border-subtle)] text-[var(--mb-text-primary)] rounded-md transition-colors text-xs font-medium inline-flex items-center gap-1.5"
                   title="Share Room Link"
                 >
                   {shareFeedback?.ok ? (
                     <Check className="w-3.5 h-3.5 text-emerald-500" aria-hidden="true" />
                   ) : (
-                    <Share2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    <Share2 className="w-3.5 h-3.5 text-[var(--mb-accent-control)]" aria-hidden="true" />
                   )}
                   <span>Share Room</span>
                 </button>
@@ -2589,7 +2592,7 @@ export const Room: React.FC = () => {
                   </span>
                 )}
                 {generatedRoomPassword && (
-                  <span className="inline-flex items-center gap-2 rounded-lg border border-amber-400/30 bg-amber-400/10 px-2.5 py-1 text-xs text-amber-300">
+                  <span className="inline-flex items-center gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-xs text-amber-500">
                     Password: <code className="font-mono font-bold">{generatedRoomPassword}</code>
                     <button
                       type="button"
@@ -2607,22 +2610,8 @@ export const Room: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
-            <IconButton
-              icon={
-                resolvedMode === 'dark' ? (
-                  <Sun className="w-4 h-4" aria-hidden="true" />
-                ) : (
-                  <Moon className="w-4 h-4" aria-hidden="true" />
-                )
-              }
-              label={resolvedMode === 'dark' ? 'Switch to Light theme' : 'Switch to Dark theme'}
-              tooltip={resolvedMode === 'dark' ? 'Light theme' : 'Dark theme'}
-              variant="secondary"
-              size="sm"
-              onClick={toggleMode}
-              className="rounded-full"
-            />
+          <div className="flex flex-wrap items-center gap-2">
+            <ThemeToggleButton />
             {isAdmin && (
               <>
                 <Button
@@ -2719,7 +2708,7 @@ export const Room: React.FC = () => {
                 </div>
               )}
 
-              <div className={workspaceMode !== 'video' ? 'mb-media-stage flex-1 flex flex-col min-h-0' : undefined}>
+              <div className={workspaceMode !== 'video' ? 'flex-1 flex flex-col min-h-0' : undefined}>
                 {workspaceMode === 'video' ? (
                   renderVideoArea()
                 ) : roomJoined && !roomEnded ? (
@@ -2752,7 +2741,7 @@ export const Room: React.FC = () => {
 
         {/* Right: Tabbed Sidebar backed by Astryx TabList */}
         {!isBrowserFocus && (
-          <aside className="w-full lg:w-96 bg-[var(--mb-bg-sidebar)] border-t lg:border-t-0 lg:border-l border-[var(--mb-border-subtle)] flex flex-col h-[500px] lg:h-full">
+          <aside className="w-full lg:w-[360px] xl:w-[388px] shrink-0 bg-[var(--mb-bg-sidebar)] border-t lg:border-t-0 lg:border-l border-[var(--mb-border-subtle)] flex flex-col h-[500px] lg:h-full">
             <div className="px-2 pt-1.5 bg-[var(--mb-bg-nav)] border-b border-[var(--mb-border-subtle)]">
               <TabList
                 aria-label="Room sidebar panels"
@@ -2856,10 +2845,10 @@ export const Room: React.FC = () => {
                               {msg.sender}
                             </span>
                             <div
-                              className={`p-3 rounded-2xl max-w-[85%] text-sm leading-relaxed ${
+                              className={`px-3.5 py-2.5 rounded-xl max-w-[88%] text-sm leading-relaxed ${
                                 isSelf
-                                  ? 'bg-[var(--mb-accent-control)] text-white rounded-tr-none'
-                                  : 'bg-[var(--mb-bg-surface)] border border-[var(--mb-border-subtle)] text-[var(--mb-text-primary)] rounded-tl-none'
+                                  ? 'bg-[var(--mb-accent-control)] text-white'
+                                  : 'bg-[var(--mb-bg-surface)] border border-[var(--mb-border-subtle)] text-[var(--mb-text-primary)]'
                               }`}
                             >
                               {msg.type === 'IMAGE' ? (
@@ -3075,19 +3064,19 @@ export const Room: React.FC = () => {
                                     </span>
                                     <span className="inline-flex items-center gap-1">
                                       {member.locationSharingEnabled ? (
-                                        <MapPin className="w-3 h-3 text-emerald-400" aria-hidden="true" />
+                                        <MapPin className="w-3 h-3 text-emerald-500" aria-hidden="true" />
                                       ) : (
-                                        <MapPinOff className="w-3 h-3 text-[#71717A]" aria-hidden="true" />
+                                        <MapPinOff className="w-3 h-3 text-[var(--mb-text-muted)]" aria-hidden="true" />
                                       )}
                                       {member.locationSharingEnabled ? 'Location ON' : 'Location OFF'}
                                     </span>
                                   </div>
                                 </div>
                               </div>
-                              <ChevronRight className="w-4 h-4 text-[#71717A] shrink-0 mt-1" aria-hidden="true" />
+                              <ChevronRight className="w-4 h-4 text-[var(--mb-text-muted)] shrink-0 mt-1" aria-hidden="true" />
                             </div>
 
-                            <div className="flex items-center justify-between gap-2 flex-wrap pt-1.5 border-t border-white/[0.06]">
+                            <div className="flex items-center justify-between gap-2 flex-wrap pt-2 border-t border-[var(--mb-border-subtle)]">
                               <StatusBadge
                                 tone={
                                   member.isCreator
@@ -3107,7 +3096,7 @@ export const Room: React.FC = () => {
                                     e.stopPropagation();
                                     handleLocateParticipantOnMap(member.username);
                                   }}
-                                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-300 hover:text-rose-200 px-2 py-1 rounded-lg bg-rose-500/10 border border-rose-500/25"
+                                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--mb-accent-primary)] hover:opacity-85 px-2 py-1 rounded-md bg-[var(--mb-brand-soft)] border border-[var(--mb-accent-primary)]/25"
                                 >
                                   <MapPin className="w-3 h-3" aria-hidden="true" />
                                   Show on Map
@@ -3266,22 +3255,22 @@ export const Room: React.FC = () => {
             <button
               type="button"
               onClick={() => setVideoModalView('google-drive')}
-              className="text-left group rounded-2xl p-5 flex flex-col justify-between bg-[#161b29] border border-[#263044] hover:border-[#8B5CF6] transition-colors"
+              className="text-left group rounded-xl p-5 flex flex-col justify-between bg-[var(--mb-bg-elevated)] border border-[var(--mb-border-subtle)] hover:border-[var(--mb-border-strong)] transition-colors"
             >
               <div className="space-y-3">
-                <div className="w-11 h-11 rounded-xl flex items-center justify-center bg-[#8B5CF6]/15 border border-[#8B5CF6]/30">
-                  <HardDrive className="w-5 h-5 text-[#A78BFA]" aria-hidden="true" />
+                <div className="w-10 h-10 rounded-lg flex items-center justify-center bg-violet-500/10 border border-violet-500/25 text-violet-500">
+                  <HardDrive className="w-5 h-5" aria-hidden="true" />
                 </div>
                 <div>
-                  <h4 className="text-sm font-bold text-[#f8fafc] group-hover:text-[#C4B5FD] transition-colors">
+                  <h4 className="text-sm font-semibold text-[var(--mb-text-primary)] transition-colors">
                     Google Drive
                   </h4>
-                  <p className="text-xs text-[#94a3b8] mt-1.5 leading-relaxed">
+                  <p className="text-xs text-[var(--mb-text-muted)] mt-1.5 leading-relaxed">
                     Browse private Drive folders via Google sign-in or paste a public folder URL to stream.
                   </p>
                 </div>
               </div>
-              <span className="mt-6 w-full min-h-[40px] px-4 rounded-xl text-xs font-semibold text-white bg-[#8B5CF6] group-hover:bg-[#7C3AED] inline-flex items-center justify-center transition-colors">
+              <span className="mt-6 w-full min-h-[38px] px-4 rounded-lg text-xs font-semibold text-white bg-violet-600 group-hover:bg-violet-700 inline-flex items-center justify-center transition-colors">
                 Open Google Drive
               </span>
             </button>
@@ -3289,45 +3278,45 @@ export const Room: React.FC = () => {
             <button
               type="button"
               onClick={() => setVideoModalView('library')}
-              className="text-left group rounded-2xl p-5 flex flex-col justify-between bg-[#161b29] border border-[#263044] hover:border-[#60a5fa] transition-colors"
+              className="text-left group rounded-xl p-5 flex flex-col justify-between bg-[var(--mb-bg-elevated)] border border-[var(--mb-border-subtle)] hover:border-[var(--mb-border-strong)] transition-colors"
             >
               <div className="space-y-3">
-                <div className="w-11 h-11 rounded-xl flex items-center justify-center bg-[#2563eb]/15 border border-[#2563eb]/30">
-                  <Clapperboard className="w-5 h-5 text-[#60a5fa]" aria-hidden="true" />
+                <div className="w-10 h-10 rounded-lg flex items-center justify-center bg-[var(--mb-accent-soft)] border border-[var(--mb-accent-control)]/25 text-[var(--mb-accent-control)]">
+                  <Clapperboard className="w-5 h-5" aria-hidden="true" />
                 </div>
                 <div>
-                  <h4 className="text-sm font-bold text-[#f8fafc] group-hover:text-[#93c5fd] transition-colors">
-                    Dashboard Library
+                  <h4 className="text-sm font-semibold text-[var(--mb-text-primary)] transition-colors">
+                    Media Library
                   </h4>
-                  <p className="text-xs text-[#94a3b8] mt-1.5 leading-relaxed">
+                  <p className="text-xs text-[var(--mb-text-muted)] mt-1.5 leading-relaxed">
                     Select a movie already uploaded to Movbee or imported from Google Drive.
                   </p>
                 </div>
               </div>
-              <span className="mt-6 w-full min-h-[40px] px-4 rounded-xl text-xs font-semibold text-white bg-[#2563eb] group-hover:bg-[#1d4ed8] inline-flex items-center justify-center transition-colors">
-                Open Dashboard Library
+              <span className="mt-6 w-full min-h-[38px] px-4 rounded-lg text-xs font-semibold text-white bg-[var(--mb-accent-control)] group-hover:opacity-95 inline-flex items-center justify-center transition-opacity">
+                Open Media Library
               </span>
             </button>
 
             <button
               type="button"
               onClick={() => hostLocalFileInputRef.current?.click()}
-              className="text-left group rounded-2xl p-5 flex flex-col justify-between bg-[#161b29] border border-[#263044] hover:border-[#e11d48] transition-colors"
+              className="text-left group rounded-xl p-5 flex flex-col justify-between bg-[var(--mb-bg-elevated)] border border-[var(--mb-border-subtle)] hover:border-[var(--mb-border-strong)] transition-colors"
             >
               <div className="space-y-3">
-                <div className="w-11 h-11 rounded-xl flex items-center justify-center bg-[#e11d48]/15 border border-[#e11d48]/30">
-                  <Monitor className="w-5 h-5 text-[#e11d48]" aria-hidden="true" />
+                <div className="w-10 h-10 rounded-lg flex items-center justify-center bg-[var(--mb-brand-soft)] border border-[var(--mb-accent-primary)]/25 text-[var(--mb-accent-primary)]">
+                  <Monitor className="w-5 h-5" aria-hidden="true" />
                 </div>
                 <div>
-                  <h4 className="text-sm font-bold text-[#f8fafc] group-hover:text-rose-300 transition-colors">
+                  <h4 className="text-sm font-semibold text-[var(--mb-text-primary)] transition-colors">
                     Browse Local Folder
                   </h4>
-                  <p className="text-xs text-[#94a3b8] mt-1.5 leading-relaxed">
+                  <p className="text-xs text-[var(--mb-text-muted)] mt-1.5 leading-relaxed">
                     Select a movie stored on this computer to verify and sync directly with viewers.
                   </p>
                 </div>
               </div>
-              <span className="mt-6 w-full min-h-[40px] px-4 rounded-xl text-xs font-semibold text-white bg-[#e11d48] group-hover:bg-[#be123c] inline-flex items-center justify-center transition-colors">
+              <span className="mt-6 w-full min-h-[38px] px-4 rounded-lg text-xs font-semibold text-white bg-[var(--mb-accent-primary)] group-hover:opacity-95 inline-flex items-center justify-center transition-opacity">
                 Browse Local Folder
               </span>
             </button>
@@ -3352,7 +3341,7 @@ export const Room: React.FC = () => {
               <EmptyState
                 icon={<Film className="w-5 h-5" aria-hidden="true" />}
                 title="Video library is empty"
-                description="Upload videos or import a Google Drive folder from the Dashboard."
+                description="Upload videos or import a Google Drive folder from Import Source."
               />
             ) : (
               videoLibrary.map((vid) => (
@@ -3360,25 +3349,25 @@ export const Room: React.FC = () => {
                   key={vid.id}
                   type="button"
                   onClick={() => handleSelectVideo(vid.id)}
-                  className="w-full text-left p-3.5 bg-[#161b29] border border-[#263044] hover:border-[#60a5fa] hover:bg-[#1b2234] rounded-xl flex justify-between items-center gap-4 transition-colors"
+                  className="w-full text-left p-3.5 bg-[var(--mb-bg-elevated)] border border-[var(--mb-border-subtle)] hover:border-[var(--mb-border-strong)] hover:bg-[var(--mb-bg-muted)] rounded-xl flex justify-between items-center gap-4 transition-colors"
                 >
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h4 className="text-sm font-bold text-[#f8fafc] truncate">{vid.title}</h4>
+                      <h4 className="text-sm font-semibold text-[var(--mb-text-primary)] truncate">{vid.title}</h4>
                       {vid.source === 'drive' && (
                         <StatusBadge tone="info">Google Drive</StatusBadge>
                       )}
                     </div>
                     {vid.description && (
-                      <p className="text-xs text-[#94a3b8] mt-1 line-clamp-1">{vid.description}</p>
+                      <p className="text-xs text-[var(--mb-text-muted)] mt-1 line-clamp-1">{vid.description}</p>
                     )}
                     {vid.checksum && (
-                      <p className="text-xs text-[#64748b] mt-1 font-mono tabular-nums">
+                      <p className="text-xs text-[var(--mb-text-muted)] mt-1 font-mono tabular-nums">
                         SHA-256: {vid.checksum.slice(0, 16)}...
                       </p>
                     )}
                   </div>
-                  <span className="text-xs font-mono text-[#cbd5e1] shrink-0 tabular-nums">
+                  <span className="text-xs font-mono text-[var(--mb-text-secondary)] shrink-0 tabular-nums">
                     {vid.size > 0
                       ? formatBytes(vid.size)
                       : vid.source === 'drive'

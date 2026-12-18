@@ -34,6 +34,7 @@ import {
   Dialog,
   EmptyState,
   InputField,
+  PageHeader,
   SkeletonBlock,
   StatusBadge,
   UserAvatar,
@@ -42,6 +43,7 @@ import { useMediaPlayback, type MediaVideoItem } from '../context/MediaPlaybackC
 import { api, getToken, setAuthData, type RoomSummary } from '../services/api';
 import { formatDriveUserError } from '../utils/googleDriveHelpers';
 import {
+  isTeamMemberUser,
   ROOM_FULL_ACCESS_CAPABILITIES_COPY,
   type PermissionAuditEvent,
   type RoomMemberItem,
@@ -84,6 +86,7 @@ export const AdminDashboardPage: React.FC = () => {
   const [uploadDescription, setUploadDescription] = useState('');
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<number>(0);
 
   // Google Drive import state
   const [driveUrl, setDriveUrl] = useState('');
@@ -100,6 +103,8 @@ export const AdminDashboardPage: React.FC = () => {
   // Watch Together launcher
   const [watchTogetherVideo, setWatchTogetherVideo] = useState<MediaVideoItem | null>(null);
   const [watchTogetherOpen, setWatchTogetherOpen] = useState(false);
+
+  const hasTeamAccess = isTeamMemberUser(userProfile);
 
   const loadRoomMembersForAdmin = useCallback(async (code: string) => {
     if (!code) {
@@ -118,68 +123,84 @@ export const AdminDashboardPage: React.FC = () => {
   }, []);
 
   const loadUsers = useCallback(async (query?: string) => {
+    if (!hasTeamAccess) return;
     try {
       const res = await api.getAdminUsers(query);
       setUsersList(res.users || []);
     } catch {
       // Errors surfaced at parent refresh if needed
     }
-  }, []);
+  }, [hasTeamAccess]);
 
   const loadAdminData = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
-      const [videoList, roomList, usersRes, auditRes] = await Promise.all([
-        api.getVideos(),
-        api.getRooms(),
-        api.getAdminUsers(userSearch || undefined),
-        api.getPermissionHistory(),
-      ]);
-      const activeRooms = Array.isArray(roomList) ? roomList.filter((r) => r.active) : [];
-      setVideos(Array.isArray(videoList) ? videoList : []);
-      setRooms(activeRooms);
-      setUsersList(usersRes.users || []);
-      setAuditEvents(auditRes.events || []);
+      let profile = userProfile;
+      const token = getToken();
+      if (!profile && token) {
+        try {
+          profile = await api.getCurrentUser();
+          setUserProfile(profile);
+          setAuthData(token, profile.username, profile.role, Boolean(profile.isTeamMember));
+        } catch {
+          // Leave null if session check fails; handled below
+        }
+      }
 
-      if (activeRooms.length > 0) {
-        const currentSelected = activeRooms.some((r) => r.code === selectedRoomCode)
-          ? selectedRoomCode
-          : activeRooms[0].code;
-        setSelectedRoomCode(currentSelected);
-        void loadRoomMembersForAdmin(currentSelected);
+      const teamAllowed = isTeamMemberUser(profile);
+
+      const [videoRes, roomRes] = await Promise.allSettled([api.getVideos(), api.getRooms()]);
+      const videoList = videoRes.status === 'fulfilled' && Array.isArray(videoRes.value) ? videoRes.value : [];
+      const rawRooms = roomRes.status === 'fulfilled' && Array.isArray(roomRes.value) ? roomRes.value : [];
+      const activeRooms = rawRooms.filter((r) => r.active);
+
+      setVideos(videoList);
+      setRooms(activeRooms);
+
+      const nextSelectedRoom =
+        activeRooms.length > 0
+          ? activeRooms.some((r) => r.code === selectedRoomCode)
+            ? selectedRoomCode
+            : activeRooms[0].code
+          : '';
+
+      if (nextSelectedRoom) {
+        setSelectedRoomCode(nextSelectedRoom);
+        void loadRoomMembersForAdmin(nextSelectedRoom);
       } else {
         setSelectedRoomCode('');
         setRoomMembers([]);
       }
+
+      const [usersRes, auditRes] = await Promise.allSettled([
+        teamAllowed ? api.getAdminUsers(userSearch || undefined) : Promise.resolve({ users: [] }),
+        teamAllowed
+          ? api.getPermissionHistory()
+          : nextSelectedRoom
+            ? api.getPermissionHistory(nextSelectedRoom)
+            : Promise.resolve({ events: [] }),
+      ]);
+
+      setUsersList(usersRes.status === 'fulfilled' ? usersRes.value.users || [] : []);
+      setAuditEvents(auditRes.status === 'fulfilled' ? auditRes.value.events || [] : []);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Unable to load Admin tools right now.');
+      setError(err instanceof Error ? err.message : 'Unable to load Workspace Console right now.');
     } finally {
       setLoading(false);
     }
-  }, [loadRoomMembersForAdmin, selectedRoomCode, userSearch]);
-
-  useEffect(() => {
-    const token = getToken();
-    if (!token) return;
-    let cancelled = false;
-    api
-      .getCurrentUser()
-      .then((me) => {
-        if (cancelled) return;
-        setUserProfile(me);
-        setAuthData(token, me.username, me.role);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  }, [loadRoomMembersForAdmin, selectedRoomCode, userProfile, userSearch]);
 
   useEffect(() => {
     void loadAdminData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (!hasTeamAccess && activeTab === 'users') {
+      setActiveTab('overview');
+    }
+  }, [activeTab, hasTeamAccess]);
 
   const handleUploadVideo = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -189,6 +210,7 @@ export const AdminDashboardPage: React.FC = () => {
     }
 
     setUploading(true);
+    setUploadProgress(0);
     setError('');
     setSuccessMsg('');
 
@@ -198,13 +220,14 @@ export const AdminDashboardPage: React.FC = () => {
     formData.append('description', uploadDescription.trim());
 
     try {
-      await api.uploadVideo(formData);
+      await api.uploadVideoWithProgress(formData, setUploadProgress);
       const uploadedTitle = uploadTitle.trim();
       setSuccessMsg(`Added "${uploadedTitle}" to the library.`);
       showToast({ body: `Uploaded "${uploadedTitle}"`, uniqueID: 'admin-upload' });
       setUploadTitle('');
       setUploadDescription('');
       setUploadFile(null);
+      setUploadProgress(0);
       const fileInput = document.getElementById('video-file-input') as HTMLInputElement | null;
       if (fileInput) fileInput.value = '';
       await loadAdminData();
@@ -270,7 +293,9 @@ export const AdminDashboardPage: React.FC = () => {
       showToast({ body: `Granted Full Access to ${member.username}`, uniqueID: 'admin-grant-access' });
       setGrantMemberModal(null);
       setGrantAllowRemoveMembers(false);
-      const auditRes = await api.getPermissionHistory();
+      const auditRes = await api
+        .getPermissionHistory(hasTeamAccess ? undefined : roomCode)
+        .catch(() => ({ events: [] }));
       setAuditEvents(auditRes.events || []);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Could not grant Full Access.');
@@ -288,7 +313,9 @@ export const AdminDashboardPage: React.FC = () => {
       setRoomMembers(res.members || []);
       setSuccessMsg(`Full access removed from ${targetUsername} in room ${roomCode}.`);
       showToast({ body: `Revoked Full Access for ${targetUsername}`, uniqueID: 'admin-revoke-access' });
-      const auditRes = await api.getPermissionHistory();
+      const auditRes = await api
+        .getPermissionHistory(hasTeamAccess ? undefined : roomCode)
+        .catch(() => ({ events: [] }));
       setAuditEvents(auditRes.events || []);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Could not revoke Full Access.');
@@ -341,33 +368,23 @@ export const AdminDashboardPage: React.FC = () => {
       }}
       userProfile={userProfile}
     >
-      <div className="space-y-8">
-        {/* Console Header */}
-        <section className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-          <div>
+      <div className="space-y-6">
+        <PageHeader
+          eyebrow={hasTeamAccess ? 'Team Admin Console' : 'Host Workspace Console'}
+          title="Manage Movbee"
+          description="Manage active watchrooms, participant Full Access permissions, and media imports."
+          actions={
             <div className="flex items-center gap-2">
-              <StatusBadge tone="brand" dot>
-                Admin Dashboard
-              </StatusBadge>
+              <Button variant="primary" size="sm" onClick={() => navigate('/rooms?action=create')}>
+                New Watch Room
+              </Button>
+              <Button variant="secondary" size="sm" onClick={() => void loadAdminData()}>
+                <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+                Refresh
+              </Button>
             </div>
-            <h1 className="mt-2 text-2xl sm:text-3xl font-bold tracking-tight text-[var(--mb-text-primary)]">
-              Manage Movbee
-            </h1>
-            <p className="mt-1 text-sm text-[var(--mb-text-muted)]">
-              Manage users, watch rooms, Full Access permissions, and videos.
-            </p>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <Button variant="primary" size="sm" onClick={() => navigate('/rooms?action=create')}>
-              New Watch Room
-            </Button>
-            <Button variant="secondary" size="sm" onClick={() => void loadAdminData()}>
-              <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
-              Refresh
-            </Button>
-          </div>
-        </section>
+          }
+        />
 
         {error && <AlertBanner tone="error" message={error} onDismiss={() => setError('')} />}
         {successMsg && (
@@ -375,67 +392,82 @@ export const AdminDashboardPage: React.FC = () => {
         )}
 
         {/* Real Summary Metrics */}
-        <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4" aria-label="Workspace metrics">
-          <div className="rounded-2xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-5 flex items-center justify-between">
-            <div>
-              <p className="text-xs font-medium text-[var(--mb-text-muted)]">Users</p>
-              <p className="mt-1 text-2xl font-bold text-[var(--mb-text-primary)]">{usersList.length}</p>
+        <section
+          className={`grid grid-cols-1 sm:grid-cols-2 ${
+            hasTeamAccess ? 'lg:grid-cols-4' : 'lg:grid-cols-3'
+          } gap-4`}
+          aria-label="Workspace metrics"
+        >
+          {hasTeamAccess && (
+            <div className="rounded-xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-5 flex items-center justify-between">
+              <div>
+                <p className="text-xs font-medium text-[var(--mb-text-muted)]">Registered Users</p>
+                <p className="mt-1 text-2xl font-semibold text-[var(--mb-text-primary)] tabular-nums">
+                  {usersList.length}
+                </p>
+              </div>
+              <div className="h-10 w-10 rounded-lg bg-[var(--mb-bg-elevated)] border border-[var(--mb-border-subtle)] flex items-center justify-center text-[var(--mb-accent-control)]">
+                <Users className="h-5 w-5" aria-hidden="true" />
+              </div>
             </div>
-            <div className="h-11 w-11 rounded-xl bg-[#2563EB]/15 border border-[#2563EB]/30 flex items-center justify-center text-[#2563EB]">
-              <Users className="h-5 w-5" aria-hidden="true" />
-            </div>
-          </div>
+          )}
 
-          <div className="rounded-2xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-5 flex items-center justify-between">
+          <div className="rounded-xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-5 flex items-center justify-between">
             <div>
               <p className="text-xs font-medium text-[var(--mb-text-muted)]">Active Rooms</p>
-              <p className="mt-1 text-2xl font-bold text-[var(--mb-text-primary)]">{rooms.length}</p>
+              <p className="mt-1 text-2xl font-semibold text-[var(--mb-text-primary)] tabular-nums">
+                {rooms.length}
+              </p>
             </div>
-            <div className="h-11 w-11 rounded-xl bg-[#8B5CF6]/15 border border-[#8B5CF6]/30 flex items-center justify-center text-[#8B5CF6]">
+            <div className="h-10 w-10 rounded-lg bg-[var(--mb-bg-elevated)] border border-[var(--mb-border-subtle)] flex items-center justify-center text-violet-500">
               <Tv className="h-5 w-5" aria-hidden="true" />
             </div>
           </div>
 
-          <div className="rounded-2xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-5 flex items-center justify-between">
+          <div className="rounded-xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-5 flex items-center justify-between">
             <div>
               <p className="text-xs font-medium text-[var(--mb-text-muted)]">Permission Updates</p>
-              <p className="mt-1 text-2xl font-bold text-[var(--mb-text-primary)]">{fullAccessEventCount}</p>
+              <p className="mt-1 text-2xl font-semibold text-[var(--mb-text-primary)] tabular-nums">
+                {fullAccessEventCount}
+              </p>
             </div>
-            <div className="h-11 w-11 rounded-xl bg-[#E11D48]/15 border border-[#E11D48]/30 flex items-center justify-center text-[#E11D48]">
+            <div className="h-10 w-10 rounded-lg bg-[var(--mb-bg-elevated)] border border-[var(--mb-border-subtle)] flex items-center justify-center text-[var(--mb-accent-primary)]">
               <ShieldCheck className="h-5 w-5" aria-hidden="true" />
             </div>
           </div>
 
-          <div className="rounded-2xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-5 flex items-center justify-between">
+          <div className="rounded-xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-5 flex items-center justify-between">
             <div>
-              <p className="text-xs font-medium text-[var(--mb-text-muted)]">Library Videos</p>
-              <p className="mt-1 text-2xl font-bold text-[var(--mb-text-primary)]">{videos.length}</p>
+              <p className="text-xs font-medium text-[var(--mb-text-muted)]">Library Media</p>
+              <p className="mt-1 text-2xl font-semibold text-[var(--mb-text-primary)] tabular-nums">
+                {videos.length}
+              </p>
             </div>
-            <div className="h-11 w-11 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-500">
+            <div className="h-10 w-10 rounded-lg bg-[var(--mb-bg-elevated)] border border-[var(--mb-border-subtle)] flex items-center justify-center text-emerald-500">
               <Film className="h-5 w-5" aria-hidden="true" />
             </div>
           </div>
         </section>
 
-        {/* Admin Sub-Navigation Tabs powered by Astryx TabList */}
-        <div className="rounded-2xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] px-3 pt-1">
+        {/* Sub-Navigation Tabs powered by Astryx TabList */}
+        <div className="rounded-xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] px-3 pt-1">
           <TabList
-            aria-label="Admin sections"
+            aria-label="Workspace console sections"
             role="tablist"
             hasDivider
             value={activeTab}
             onChange={(next) => setActiveTab(next as AdminSectionTab)}
           >
-            <Tab value="overview" label="Videos & Rooms" />
+            <Tab value="overview" label="Media & Rooms" />
             <Tab value="rooms" label={`Room Access (${rooms.length})`} />
-            <Tab value="users" label={`Users (${usersList.length})`} />
+            {hasTeamAccess && <Tab value="users" label={`Users (${usersList.length})`} />}
             <Tab value="history" label="Permission History" />
           </TabList>
         </div>
 
-        {/* Section 1: Users Management */}
-        {activeTab === 'users' && (
-          <section className="rounded-3xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-6 space-y-4">
+        {/* Section 1: Users Management (Movbee Team Admins only) */}
+        {activeTab === 'users' && hasTeamAccess && (
+          <section className="rounded-xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-6 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h2 className="text-base font-bold text-[var(--mb-text-primary)] flex items-center gap-2">
@@ -486,7 +518,7 @@ export const AdminDashboardPage: React.FC = () => {
                   return (
                     <div
                       key={u.id}
-                      className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-muted)]/60 p-4"
+                      className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-elevated)] p-4"
                     >
                       <div className="flex items-center gap-3 min-w-0">
                         <UserAvatar username={u.username} isHost={isTargetAdmin} size="md" />
@@ -533,7 +565,7 @@ export const AdminDashboardPage: React.FC = () => {
 
         {/* Section 2: Room Management, Participants & Full Access */}
         {activeTab === 'rooms' && (
-          <section className="rounded-3xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-6 space-y-5">
+          <section className="rounded-xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-6 space-y-5">
             <SectionHeader
               title={`Room Participants & Full Access (${rooms.length} Active)`}
               subtitle="Choose an active room to inspect participants and grant or revoke Full Access."
@@ -552,10 +584,10 @@ export const AdminDashboardPage: React.FC = () => {
                     return (
                       <div
                         key={rm.code}
-                        className={`rounded-2xl border p-4 transition-colors ${
+                        className={`rounded-xl border p-4 transition-colors ${
                           selected
-                            ? 'border-[var(--mb-accent-secondary)] bg-[var(--mb-purple-soft)]'
-                            : 'border-[var(--mb-border-subtle)] bg-[var(--mb-bg-muted)]/60 hover:border-[var(--mb-border-strong)]'
+                            ? 'border-[var(--mb-accent-control)] bg-[var(--mb-accent-soft)]'
+                            : 'border-[var(--mb-border-subtle)] bg-[var(--mb-bg-elevated)] hover:border-[var(--mb-border-strong)]'
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2">
@@ -564,11 +596,17 @@ export const AdminDashboardPage: React.FC = () => {
                             onClick={() => {
                               setSelectedRoomCode(rm.code);
                               void loadRoomMembersForAdmin(rm.code);
+                              if (!hasTeamAccess) {
+                                void api
+                                  .getPermissionHistory(rm.code)
+                                  .then((auditRes) => setAuditEvents(auditRes.events || []))
+                                  .catch(() => {});
+                              }
                             }}
                             className="text-left min-w-0 flex-1"
                           >
                             <p className="text-sm font-semibold text-[var(--mb-text-primary)] truncate">{rm.name}</p>
-                            <p className="text-xs font-mono text-[var(--mb-accent-secondary)]">
+                            <p className="text-xs font-mono text-[var(--mb-accent-control)]">
                               {rm.code} • Owner: {rm.creator?.username || 'Admin'}
                             </p>
                           </button>
@@ -596,7 +634,7 @@ export const AdminDashboardPage: React.FC = () => {
                 </div>
 
                 {/* Selected Room Participants & Full Access Panel */}
-                <div className="lg:col-span-7 rounded-2xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-muted)]/50 p-5 space-y-3">
+                <div className="lg:col-span-7 rounded-xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-elevated)] p-5 space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <div>
                       <h3 className="text-sm font-bold text-[var(--mb-text-primary)]">
@@ -713,9 +751,9 @@ export const AdminDashboardPage: React.FC = () => {
 
         {/* Section 4: Permission History */}
         {activeTab === 'history' && (
-          <section className="rounded-3xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-6 space-y-4">
-            <h2 className="text-base font-bold text-[var(--mb-text-primary)] flex items-center gap-2">
-              <History className="h-5 w-5 text-[var(--mb-accent-secondary)]" aria-hidden="true" />
+          <section className="rounded-xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-6 space-y-4">
+            <h2 className="text-base font-semibold text-[var(--mb-text-primary)] flex items-center gap-2">
+              <History className="h-5 w-5 text-[var(--mb-accent-control)]" aria-hidden="true" />
               Permission History
             </h2>
 
@@ -726,7 +764,7 @@ export const AdminDashboardPage: React.FC = () => {
                 {auditEvents.map((evt) => (
                   <div
                     key={evt.id}
-                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-2xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-muted)]/60 px-4 py-3"
+                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-elevated)] px-4 py-3"
                   >
                     <div className="min-w-0">
                       <p className="text-xs font-medium text-[var(--mb-text-primary)]">{evt.summary}</p>
@@ -751,8 +789,8 @@ export const AdminDashboardPage: React.FC = () => {
           <>
             <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
               {/* Upload Video Form */}
-              <div className="rounded-3xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-6">
-                <h2 className="text-base font-bold text-[var(--mb-text-primary)] flex items-center gap-2 mb-4">
+              <div className="rounded-xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-6">
+                <h2 className="text-base font-semibold text-[var(--mb-text-primary)] flex items-center gap-2 mb-4">
                   <UploadCloud className="h-5 w-5 text-[var(--mb-accent-primary)]" aria-hidden="true" />
                   Upload Video File
                 </h2>
@@ -782,13 +820,13 @@ export const AdminDashboardPage: React.FC = () => {
                       htmlFor="video-file-input"
                       className="block text-sm font-medium text-[var(--mb-text-secondary)] mb-1.5"
                     >
-                      Choose MP4 or WebM file
+                      Choose video file
                     </label>
-                    <div className="relative rounded-2xl border border-dashed border-[var(--mb-border-strong)] bg-[var(--mb-bg-muted)]/60 hover:border-[var(--mb-accent-primary)] p-5 text-center transition-colors">
+                    <div className="relative rounded-xl border border-dashed border-[var(--mb-border-strong)] bg-[var(--mb-bg-elevated)] hover:border-[var(--mb-accent-primary)] p-5 text-center transition-colors">
                       <input
                         id="video-file-input"
                         type="file"
-                        accept="video/mp4,video/webm"
+                        accept=".mp4,.webm,.ogg,.mov,.m4v,.mkv,video/mp4,video/webm,video/ogg,video/quicktime,video/x-matroska"
                         onChange={(e) => setUploadFile(e.target.files ? e.target.files[0] : null)}
                         className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
                         disabled={uploading}
@@ -802,11 +840,26 @@ export const AdminDashboardPage: React.FC = () => {
                         <p className="text-xs text-[var(--mb-text-muted)]">
                           {uploadFile
                             ? `${formatMediaSize(uploadFile.size)} selected`
-                            : 'Supports MP4 and WebM up to 500 MB'}
+                            : 'Supports MP4, WebM, MOV, M4V, MKV up to 500 MB'}
                         </p>
                       </div>
                     </div>
                   </div>
+
+                  {uploading && (
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-xs text-[var(--mb-text-muted)] tabular-nums">
+                        <span>Uploading to media library...</span>
+                        <span>{uploadProgress}%</span>
+                      </div>
+                      <div className="h-1.5 rounded-full bg-[var(--mb-bg-elevated)] overflow-hidden">
+                        <div
+                          className="h-full bg-[var(--mb-accent-primary)] transition-[width] duration-200"
+                          style={{ width: `${uploadProgress}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
 
                   <Button
                     type="submit"
@@ -815,21 +868,21 @@ export const AdminDashboardPage: React.FC = () => {
                     loading={uploading}
                     disabled={uploading || !uploadFile}
                   >
-                    {uploading ? 'Uploading...' : 'Upload Video'}
+                    {uploading ? `Uploading (${uploadProgress}%)` : 'Upload Video'}
                   </Button>
                 </form>
               </div>
 
               {/* Google Drive Import Form */}
-              <div className="rounded-3xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-6 flex flex-col justify-between">
+              <div className="rounded-xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-6 flex flex-col justify-between">
                 <div>
-                  <h2 className="text-base font-bold text-[var(--mb-text-primary)] flex items-center gap-2 mb-2">
-                    <HardDrive className="h-5 w-5 text-[var(--mb-accent-secondary)]" aria-hidden="true" />
+                  <h2 className="text-base font-semibold text-[var(--mb-text-primary)] flex items-center gap-2 mb-2">
+                    <HardDrive className="h-5 w-5 text-violet-500" aria-hidden="true" />
                     Import Google Drive Folder
                   </h2>
                   <p className="text-sm text-[var(--mb-text-muted)] mb-4">
                     Paste a Google Drive video or folder link to add its MP4, WebM, MOV, or M4V videos. For private files,{' '}
-                    <Link to="/profile" className="text-[var(--mb-accent-secondary)] hover:underline underline-offset-2">
+                    <Link to="/profile" className="text-[var(--mb-accent-control)] hover:underline underline-offset-2">
                       connect Google Drive in Profile
                     </Link>
                     {' '}or browse inside any Watch Room.
@@ -870,7 +923,7 @@ export const AdminDashboardPage: React.FC = () => {
               />
 
               {videos.length === 0 ? (
-                <div className="rounded-2xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-8">
+                <div className="rounded-xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-8">
                   <EmptyState
                     icon={<Film className="w-6 h-6" aria-hidden="true" />}
                     title="No videos in the library yet"

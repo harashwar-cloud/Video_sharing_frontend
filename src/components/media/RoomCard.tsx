@@ -1,8 +1,8 @@
 import React from 'react';
-import { ArrowRight, Film, Lock, ShieldCheck, Trash2, Users } from 'lucide-react';
+import { ArrowRight, Film, Lock, Trash2, Users } from 'lucide-react';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import type { RoomSummary } from '../../services/api';
-import { Button, StatusBadge, UserAvatar } from '../ui';
+import { Button, UserAvatar } from '../ui';
 
 interface RoomCardProps {
   room: RoomSummary;
@@ -31,74 +31,76 @@ export const RoomCard: React.FC<RoomCardProps> = ({
 
   return (
     <article
-      className={`group flex flex-col justify-between rounded-2xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] hover:bg-[var(--mb-bg-elevated)] hover:border-[var(--mb-border-strong)] p-4 transition-all duration-200 ${className}`}
+      className={`group flex flex-col justify-between rounded-xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] hover:border-[var(--mb-border-default)] p-4 transition-colors ${className}`}
     >
       <div>
-        {/* Top Row: Live Status + Lock Indicator + Code Pill */}
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <StatusBadge tone="live" dot>
-              Active Room
-            </StatusBadge>
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--mb-status-success)]">
+              <span className="h-1.5 w-1.5 rounded-full bg-[var(--mb-status-success)]" aria-hidden="true" />
+              Active
+            </span>
             {room.isPasswordProtected && (
               <span
-                className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-500"
+                className="inline-flex items-center gap-1 rounded-md border border-[var(--mb-status-warning-border)] bg-[var(--mb-status-warning-bg)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--mb-status-warning)]"
                 title="Password protected"
               >
-                <Lock className="h-3 w-3" aria-hidden="true" />
-                Protected
+                <Lock className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+                Locked
               </span>
             )}
           </div>
 
-          <span className="shrink-0 rounded-md border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-muted)] px-2 py-0.5 text-xs font-mono font-semibold text-[var(--mb-accent-secondary)]">
+          <span className="shrink-0 rounded-md border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-muted)] px-2 py-0.5 text-xs font-mono font-medium text-[var(--mb-text-secondary)] tabular-nums">
             {room.code}
           </span>
         </div>
 
-        {/* Room Title */}
-        <h3 className="mt-3 text-base font-bold text-[var(--mb-text-primary)] line-clamp-1">
+        <h3 className="mt-3 text-base font-semibold text-[var(--mb-text-primary)] line-clamp-1">
           {room.name}
         </h3>
 
-        {/* Now Playing Metadata */}
-        <div className="mt-2.5 flex items-center gap-2 rounded-xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-muted)]/60 px-3 py-2">
-          <Film className="h-4 w-4 text-[var(--mb-accent-secondary)] shrink-0" aria-hidden="true" />
+        <div className="mt-2.5 flex items-center gap-2 rounded-lg border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-muted)] px-2.5 py-2">
+          <Film className="h-3.5 w-3.5 text-[var(--mb-text-muted)] shrink-0" strokeWidth={1.75} aria-hidden="true" />
           <span className="text-xs text-[var(--mb-text-muted)] truncate">
             {currentVideoTitle ? (
               currentVideoPlayable ? (
                 <>
-                  Playing: <strong className="font-medium text-[var(--mb-text-primary)]">{currentVideoTitle}</strong>
+                  Now playing:{' '}
+                  <strong className="font-medium text-[var(--mb-text-primary)]">
+                    {currentVideoTitle}
+                  </strong>
                 </>
               ) : (
                 <>
-                  Unsupported file: <strong className="font-medium text-[var(--mb-text-muted)]">{currentVideoTitle}</strong>
+                  Unsupported file:{' '}
+                  <strong className="font-medium text-[var(--mb-text-muted)]">
+                    {currentVideoTitle}
+                  </strong>
                 </>
               )
             ) : (
-              'Ready for video or shared browser'
+              'Ready for media or Shared Browser'
             )}
           </span>
         </div>
       </div>
 
-      {/* Host Footer + Action */}
       <div className="mt-4 pt-3 border-t border-[var(--mb-border-subtle)] flex items-center justify-between gap-3">
         <div className="flex items-center gap-2 min-w-0">
           <UserAvatar username={hostName} size="sm" />
           <div className="min-w-0">
-            <p className="text-xs font-medium text-[var(--mb-text-primary)] truncate flex items-center gap-1">
+            <p className="text-xs font-medium text-[var(--mb-text-primary)] truncate">
               {hostName}
-              <ShieldCheck className="h-3 w-3 text-[var(--mb-accent-secondary)] shrink-0" aria-hidden="true" />
             </p>
-            <p className="text-[11px] text-[var(--mb-text-muted)]">Room Host</p>
+            <p className="text-[11px] text-[var(--mb-text-muted)]">Host</p>
           </div>
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
           {canManage && onEndRoom && (
             <IconButton
-              icon={<Trash2 className="h-3.5 w-3.5" aria-hidden="true" />}
+              icon={<Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />}
               label={`End room ${room.name}`}
               tooltip="End session"
               variant="destructive"
@@ -107,9 +109,9 @@ export const RoomCard: React.FC<RoomCardProps> = ({
             />
           )}
           <Button variant="primary" size="sm" onClick={() => onJoin(room)}>
-            <Users className="h-3.5 w-3.5" aria-hidden="true" />
+            <Users className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
             Join
-            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+            <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
           </Button>
         </div>
       </div>

@@ -420,6 +420,52 @@ export const api = {
     method: 'POST',
     body: formData,
   }),
+  uploadVideoWithProgress: (
+    formData: FormData,
+    onProgress?: (percent: number) => void
+  ): Promise<any> =>
+    new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', `${API_BASE_URL}/videos/upload`);
+      xhr.withCredentials = true;
+      xhr.timeout = UPLOAD_REQUEST_TIMEOUT_MS;
+      const token = getToken();
+      if (token) {
+        xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+      }
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable && onProgress) {
+          const pct = Math.min(100, Math.max(0, Math.round((event.loaded / event.total) * 100)));
+          onProgress(pct);
+        }
+      };
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          try {
+            resolve(xhr.responseText ? JSON.parse(xhr.responseText) : null);
+          } catch {
+            resolve(xhr.responseText);
+          }
+          return;
+        }
+        let message = `Upload failed (HTTP ${xhr.status}).`;
+        try {
+          const err = JSON.parse(xhr.responseText || '{}');
+          if (typeof err.message === 'string' && err.message) message = err.message;
+          else if (typeof err.detail === 'string' && err.detail) message = err.detail;
+        } catch {
+          // Keep status message
+        }
+        reject(new ApiError(message, xhr.status));
+      };
+      xhr.onerror = () => {
+        reject(new ApiError('Unable to upload video due to a network error. Please try again.', 0));
+      };
+      xhr.ontimeout = () => {
+        reject(new ApiError('Video upload timed out. Try a smaller file or verify your connection.', 408));
+      };
+      xhr.send(formData);
+    }),
 
   // Rooms
   createRoom: (name: string, password?: string): Promise<RoomSummary> =>

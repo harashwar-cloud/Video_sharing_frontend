@@ -72,7 +72,7 @@ export const EmptyState: React.FC<EmptyStateProps> = ({
     description={description}
     actions={action}
     isCompact={isCompact}
-    className="rounded-2xl border border-dashed border-[var(--mb-border-default)] bg-[var(--mb-bg-surface)]/70"
+    className="rounded-xl border border-dashed border-[var(--mb-border-default)] bg-[var(--mb-bg-surface)]"
   />
 );
 

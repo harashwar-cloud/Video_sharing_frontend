@@ -3,11 +3,9 @@
 @import "tailwindcss";
 @import "@astryxdesign/core/reset.css";
 @import "@astryxdesign/core/astryx.css";
-
-/* Leaflet maps styling */
 @import "leaflet/dist/leaflet.css";
 
-/* ── Movbee Three-Layer Design Token Architecture (Astryx-Aligned Light & Dark) ── */
+/* ── Movbee 2.0 Design Token Architecture (Light Studio & Dark Cinema) ── */
 :root {
   color-scheme: light dark;
 
@@ -19,62 +17,77 @@
     color-scheme: light;
   }
 
-  /* 1. Primitive & Reference Light/Dark Media Surface Ramp */
-  --mb-bg-canvas: light-dark(#f4f6fa, #090b10);
-  --mb-bg-nav: light-dark(#ffffff, #11141b);
-  --mb-bg-sidebar: light-dark(#f8fafc, #10131a);
-  --mb-bg-surface: light-dark(#ffffff, #181b24);
-  --mb-bg-elevated: light-dark(#eef2f7, #20232d);
-  --mb-bg-elevated-glass: light-dark(rgba(255, 255, 255, 0.94), rgba(32, 35, 45, 0.94));
-  --mb-bg-muted: light-dark(#e8edf4, #20232d);
-  --mb-bg-input: light-dark(#ffffff, #0d111a);
-  --mb-bg-stage: #000000;
-  --mb-bg-scrim: light-dark(rgba(15, 23, 42, 0.45), rgba(5, 7, 11, 0.78));
+  /* Fonts */
+  --mb-font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --mb-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  /* 2. Brand & Action Colors */
+  /* 1. Tinted Charcoal (Dark) & Architectural Paper (Light) Ramp */
+  --mb-bg-canvas: light-dark(#f7f8fa, #0a0b0e);
+  --mb-bg-nav: light-dark(#ffffff, #101217);
+  --mb-bg-sidebar: light-dark(#f3f4f7, #0e1015);
+  --mb-bg-surface: light-dark(#ffffff, #14171e);
+  --mb-bg-elevated: light-dark(#eef1f5, #1c2029);
+  --mb-bg-elevated-glass: light-dark(rgba(255, 255, 255, 0.92), rgba(20, 23, 30, 0.92));
+  --mb-bg-muted: light-dark(#eff1f5, #181b23);
+  --mb-bg-input: light-dark(#ffffff, #0d0f14);
+  --mb-bg-stage: #07080b;
+  --mb-bg-scrim: light-dark(rgba(15, 20, 30, 0.44), rgba(4, 5, 8, 0.78));
+
+  /* 2. Disciplined Accents (Brand Red/Pink + Blue Secondary Control) */
   --mb-accent-primary: light-dark(#be123c, #e11d48);
-  --mb-accent-primary-hover: light-dark(#9f1239, #be123c);
-  --mb-accent-secondary: light-dark(#7c3aed, #8b5cf6);
-  --mb-accent-control: light-dark(#1d4ed8, #2563eb);
-  --mb-accent-control-hover: light-dark(#1e40af, #1d4ed8);
-  --mb-accent-soft: light-dark(rgba(37, 99, 235, 0.12), rgba(37, 99, 235, 0.16));
-  --mb-brand-soft: light-dark(rgba(225, 29, 72, 0.11), rgba(225, 29, 72, 0.16));
-  --mb-purple-soft: light-dark(rgba(139, 92, 246, 0.11), rgba(139, 92, 246, 0.16));
+  --mb-accent-primary-hover: light-dark(#9f1239, #f43f5e);
+  --mb-accent-secondary: light-dark(#1d4ed8, #3b82f6);
+  --mb-accent-control: light-dark(#1d4ed8, #3b82f6);
+  --mb-accent-control-hover: light-dark(#1e40af, #2563eb);
 
-  /* 3. Text & Foreground Hierarchy (WCAG AA >= 4.5:1) */
-  --mb-text-primary: light-dark(#0f172a, #ffffff);
-  --mb-text-secondary: light-dark(#334155, #e4e4e7);
-  --mb-text-muted: light-dark(#475569, #a1a1aa);
-  --mb-text-placeholder: light-dark(#64748b, #71717a);
+  --mb-brand-soft: light-dark(rgba(190, 18, 60, 0.08), rgba(225, 29, 72, 0.14));
+  --mb-accent-soft: light-dark(rgba(29, 78, 216, 0.08), rgba(59, 130, 246, 0.14));
+  --mb-purple-soft: light-dark(rgba(109, 40, 217, 0.08), rgba(139, 92, 246, 0.14));
+
+  /* 3. Text Hierarchy (WCAG AA >= 4.5:1) */
+  --mb-text-primary: light-dark(#0f141e, #f4f5f7);
+  --mb-text-secondary: light-dark(#374151, #c4c9d4);
+  --mb-text-muted: light-dark(#5c667a, #8a93a5);
+  --mb-text-placeholder: light-dark(#7c869a, #636b7d);
   --mb-text-on-accent: #ffffff;
 
-  /* 4. Hairlines, Borders & Focus Rings */
-  --mb-border-subtle: light-dark(rgba(15, 23, 42, 0.09), rgba(255, 255, 255, 0.08));
-  --mb-border-default: light-dark(rgba(15, 23, 42, 0.16), rgba(255, 255, 255, 0.12));
-  --mb-border-strong: light-dark(rgba(15, 23, 42, 0.28), rgba(255, 255, 255, 0.2));
+  /* 4. Hairline Borders, Elevation & Focus Rings */
+  --mb-border-subtle: light-dark(rgba(15, 20, 30, 0.08), rgba(255, 255, 255, 0.08));
+  --mb-border-default: light-dark(rgba(15, 20, 30, 0.14), rgba(255, 255, 255, 0.13));
+  --mb-border-strong: light-dark(rgba(15, 20, 30, 0.24), rgba(255, 255, 255, 0.22));
   --mb-focus-ring: light-dark(#2563eb, #60a5fa);
 
-  /* 5. Semantic Status Colors */
+  --mb-shadow-sm: light-dark(0 1px 2px rgba(15, 20, 30, 0.05), 0 1px 2px rgba(0, 0, 0, 0.35));
+  --mb-shadow-md: light-dark(0 8px 24px rgba(15, 20, 30, 0.07), 0 12px 30px rgba(0, 0, 0, 0.42));
+
+  /* 5. Semantic Status Only */
   --mb-status-success: light-dark(#047857, #34d399);
-  --mb-status-success-bg: light-dark(rgba(16, 185, 129, 0.12), rgba(16, 185, 129, 0.14));
-  --mb-status-success-border: light-dark(rgba(16, 185, 129, 0.34), rgba(16, 185, 129, 0.32));
+  --mb-status-success-bg: light-dark(rgba(4, 120, 87, 0.09), rgba(16, 185, 129, 0.12));
+  --mb-status-success-border: light-dark(rgba(4, 120, 87, 0.28), rgba(16, 185, 129, 0.28));
+
   --mb-status-warning: light-dark(#b45309, #fbbf24);
-  --mb-status-warning-bg: light-dark(rgba(245, 158, 11, 0.12), rgba(245, 158, 11, 0.14));
-  --mb-status-warning-border: light-dark(rgba(245, 158, 11, 0.35), rgba(245, 158, 11, 0.32));
+  --mb-status-warning-bg: light-dark(rgba(180, 83, 9, 0.09), rgba(245, 158, 11, 0.12));
+  --mb-status-warning-border: light-dark(rgba(180, 83, 9, 0.28), rgba(245, 158, 11, 0.28));
+
   --mb-status-error: light-dark(#b91c1c, #fca5a5);
-  --mb-status-error-bg: light-dark(rgba(239, 68, 68, 0.11), rgba(239, 68, 68, 0.14));
-  --mb-status-error-border: light-dark(rgba(239, 68, 68, 0.34), rgba(239, 68, 68, 0.32));
+  --mb-status-error-bg: light-dark(rgba(185, 28, 28, 0.09), rgba(239, 68, 68, 0.12));
+  --mb-status-error-border: light-dark(rgba(185, 28, 28, 0.28), rgba(239, 68, 68, 0.28));
 
-  /* 6. Motion Tokens */
+  /* 6. Geometry & Motion */
+  --mb-radius-sm: 6px;
+  --mb-radius-control: 10px;
+  --mb-radius-card: 12px;
+  --mb-radius-panel: 16px;
   --mb-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
-  --mb-duration-fast: 120ms;
+  --mb-duration-fast: 140ms;
   --mb-duration-ui: 180ms;
-  --mb-duration-panel: 240ms;
 
-  /* 7. Scrollbar Tokens */
-  --mb-scrollbar-track: light-dark(#eef2f7, #090b10);
-  --mb-scrollbar-thumb: light-dark(#cbd5e1, #232b3e);
-  --mb-scrollbar-thumb-hover: light-dark(#94a3b8, #36425e);
+  /* 7. Scrollbars & Native Accent */
+  --mb-scrollbar-track: light-dark(#f1f3f6, #0a0b0e);
+  --mb-scrollbar-thumb: light-dark(#c7ced9, #252a36);
+  --mb-scrollbar-thumb-hover: light-dark(#94a0b4, #363e50);
+  accent-color: var(--mb-accent-primary);
+  scrollbar-color: var(--mb-scrollbar-thumb) var(--mb-scrollbar-track);
 }
 
 html[data-theme='light'] {
@@ -90,11 +103,18 @@ html[data-theme='dark'] {
     margin: 0;
     background-color: var(--mb-bg-canvas);
     color: var(--mb-text-primary);
-    font-family: var(--font-family-body, 'Inter', system-ui, -apple-system, sans-serif);
+    font-family: var(--mb-font-sans);
     line-height: 1.5;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     overflow-x: hidden;
+  }
+
+  code,
+  kbd,
+  pre,
+  .font-mono {
+    font-family: var(--mb-font-mono);
   }
 
   button:not(:disabled),
@@ -103,20 +123,21 @@ html[data-theme='dark'] {
   }
 }
 
-/* Media player and remote browser viewport stay cinema-dark regardless of page scheme */
+/* Cinema viewport & remote browser surface remain cinema-dark in both page themes */
 .mb-media-stage {
   color-scheme: dark;
-  --mb-text-primary: #ffffff;
-  --mb-text-secondary: #e4e4e7;
-  --mb-text-muted: #a1a1aa;
-  --mb-border-subtle: rgba(255, 255, 255, 0.12);
+  --mb-text-primary: #f4f5f7;
+  --mb-text-secondary: #c4c9d4;
+  --mb-text-muted: #8a93a5;
+  --mb-border-subtle: rgba(255, 255, 255, 0.10);
+  --mb-border-default: rgba(255, 255, 255, 0.16);
 }
 
-/* Scrollbar styling */
-:root {
-  scrollbar-color: var(--mb-scrollbar-thumb) var(--mb-scrollbar-track);
+html[data-theme='light'] .mb-media-stage .text-white {
+  color: #ffffff;
 }
 
+/* Scrollbar styling fallback */
 @supports not (scrollbar-color: auto) {
   ::-webkit-scrollbar {
     width: 8px;
@@ -137,43 +158,35 @@ html[data-theme='dark'] {
   }
 }
 
-/* Leaflet map adjustment (adapts to light and dark modes) */
-.leaflet-container {
-  background: var(--mb-bg-elevated) !important;
+/* Core Surface Primitives */
+.mb-panel {
+  background-color: var(--mb-bg-surface);
+  border: 1px solid var(--mb-border-subtle);
+  border-radius: var(--mb-radius-panel);
+  box-shadow: var(--mb-shadow-sm);
 }
 
-html[data-theme='dark'] .dark-map .leaflet-tile {
-  filter: invert(100%) hue-rotate(180deg) brightness(85%) contrast(90%);
+.mb-card {
+  background-color: var(--mb-bg-surface);
+  border: 1px solid var(--mb-border-subtle);
+  border-radius: var(--mb-radius-card);
+  transition: border-color var(--mb-duration-fast) var(--mb-ease-out),
+    background-color var(--mb-duration-fast) var(--mb-ease-out);
 }
 
-html[data-theme='dark'] .leaflet-bar a {
-  background-color: #161b29 !important;
-  color: #f8fafc !important;
-  border-bottom: 1px solid #263044 !important;
+.mb-card-interactive:hover {
+  border-color: var(--mb-border-default);
+  background-color: var(--mb-bg-elevated);
 }
 
-html[data-theme='dark'] .leaflet-bar a:hover {
-  background-color: #263044 !important;
-}
-
-/* Reusable Movbee Surface Tokens */
-.mb-surface,
+/* Keep compatibility alias for embedded dark panels like SharedBrowser management dock */
 .glass-panel {
   background-color: var(--mb-bg-surface);
   border: 1px solid var(--mb-border-subtle);
-  box-shadow: light-dark(0 8px 24px rgba(15, 23, 42, 0.06), 0 12px 32px rgba(0, 0, 0, 0.32));
+  box-shadow: var(--mb-shadow-md);
 }
 
-.mb-surface-elevated,
-.glass-panel-heavy {
-  background-color: var(--mb-bg-elevated-glass);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border: 1px solid var(--mb-border-default);
-  box-shadow: light-dark(0 16px 36px rgba(15, 23, 42, 0.1), 0 20px 48px rgba(0, 0, 0, 0.52));
-}
-
-/* Horizontal Media Scroller Track (Modern Web Guidance) */
+/* Horizontal Media Scroller Track */
 .mb-scroller {
   display: flex;
   gap: 1rem;
@@ -183,15 +196,6 @@ html[data-theme='dark'] .leaflet-bar a:hover {
   touch-action: manipulation;
   scrollbar-width: thin;
   scrollbar-color: var(--mb-scrollbar-thumb) transparent;
-}
-
-.mb-scroller::-webkit-scrollbar {
-  height: 6px;
-}
-
-.mb-scroller::-webkit-scrollbar-thumb {
-  background: var(--mb-scrollbar-thumb);
-  border-radius: 9999px;
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -204,7 +208,7 @@ html[data-theme='dark'] .leaflet-bar a:hover {
   font-variant-numeric: tabular-nums;
 }
 
-/* Native <dialog> navigation drawer (mobile) */
+/* Native <dialog> navigation drawer (mobile top-layer) */
 dialog.mb-drawer-dialog {
   margin: 0;
   padding: 0;
@@ -221,58 +225,40 @@ dialog.mb-drawer-dialog::backdrop {
   background: var(--mb-bg-scrim);
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
-}
-
-/* Native <dialog> top-layer scroll containment */
-dialog.mb-dialog {
-  margin: auto;
-  padding: 0;
-  border: 1px solid var(--mb-border-default);
-  background-color: var(--mb-bg-surface);
-  color: var(--mb-text-primary);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
-  max-height: min(88dvh, 760px);
-  overscroll-behavior: contain;
-}
-
-dialog.mb-dialog::backdrop {
-  background: var(--mb-bg-scrim);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
   overflow: hidden;
   overscroll-behavior: contain;
 }
 
-/* Custom keyframes for location markers */
-@keyframes mapPulse {
-  0% {
-    transform: scale(0.9);
-    opacity: 1;
-  }
-  100% {
-    transform: scale(2.5);
-    opacity: 0;
-  }
+/* Native <dialog> top-layer modal containment */
+dialog:modal {
+  overscroll-behavior: contain;
 }
 
-.map-marker-pulse {
-  position: relative;
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
 }
 
-.map-marker-pulse::after {
-  content: '';
-  position: absolute;
-  top: -6px;
-  left: -6px;
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  border: 2px solid #3b82f6;
-  animation: mapPulse 2s infinite ease-out;
-  pointer-events: none;
+/* Leaflet Map Light & Dark Calibration */
+.leaflet-container {
+  background: var(--mb-bg-elevated) !important;
 }
 
-/* Visually hidden utility (keeps content in accessibility tree; reveals focusable skip links) */
+html[data-theme='dark'] .dark-map .leaflet-tile {
+  filter: invert(100%) hue-rotate(180deg) brightness(86%) contrast(92%);
+}
+
+html[data-theme='dark'] .leaflet-bar a {
+  background-color: #14171e !important;
+  color: #f4f5f7 !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12) !important;
+}
+
+html[data-theme='dark'] .leaflet-bar a:hover {
+  background-color: #1c2029 !important;
+}
+
+/* Visually hidden utility (keeps content in accessibility tree; reveals skip links on focus) */
 .visually-hidden:where(:not(:focus-within, :active)) {
   position: absolute !important;
   clip-path: inset(50%) !important;
@@ -291,21 +277,36 @@ dialog.mb-dialog::backdrop {
   outline-offset: 2px;
 }
 
-/* Post-interaction validation state for forms */
+/* Form validation */
 .sync-field:is(:user-invalid, .user-invalid-fallback),
 .mb-field:is(:user-invalid, .user-invalid-fallback) {
-  border-color: #ef4444;
+  border-color: var(--mb-status-error);
   background-color: var(--mb-status-error-bg);
 }
 
-.sync-field:is(:user-valid, .user-valid-fallback),
-.mb-field:is(:user-valid, .user-valid-fallback) {
-  border-color: #10b981;
+/* Custom keyframes for map location pulses */
+@keyframes mapPulse {
+  0% {
+    transform: scale(0.9);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(2.5);
+    opacity: 0;
+  }
 }
 
-/* Keep cinema viewport dark-styled white text in light mode */
-html[data-theme='light'] .mb-media-stage .text-white {
-  color: #ffffff;
+.map-marker-pulse::after {
+  content: '';
+  position: absolute;
+  top: -6px;
+  left: -6px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 2px solid var(--mb-accent-control);
+  animation: mapPulse 2s infinite ease-out;
+  pointer-events: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

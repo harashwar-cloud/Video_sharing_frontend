@@ -3,10 +3,12 @@ import { useNavigate } from 'react-router-dom';
 import {
   Cloud,
   Film,
+  Globe,
   HardDrive,
   Plus,
   RefreshCw,
   Tv,
+  UploadCloud,
   Users,
 } from 'lucide-react';
 import { AppShell } from '../components/layout/AppShell';
@@ -20,15 +22,15 @@ import {
   VideoCard,
   WatchTogetherModal,
 } from '../components/media';
-import { AlertBanner, Button, EmptyState, SkeletonBlock, StatusBadge } from '../components/ui';
+import { AlertBanner, Button, EmptyState, PageHeader, SkeletonBlock } from '../components/ui';
 import {
   useMediaPlayback,
   type MediaVideoItem,
 } from '../context/MediaPlaybackContext';
 import { api, getRole, getToken, setAuthData, type RoomSummary } from '../services/api';
-import { isPlayableMediaItem } from '../utils/mediaStreamHelpers.ts';
 import { classifyRoomJoinError, markRoomJustJoined } from '../utils/roomAccess.ts';
 import type { UserProfileResponse } from '../utils/authValidation.ts';
+import { isPlayableMediaItem } from '../utils/mediaStreamHelpers.ts';
 
 export const Dashboard: React.FC = () => {
   const navigate = useNavigate();
@@ -40,13 +42,11 @@ export const Dashboard: React.FC = () => {
 
   const [rooms, setRooms] = useState<RoomSummary[]>([]);
   const [videos, setVideos] = useState<MediaVideoItem[]>([]);
-  const [featuredVideoId, setFeaturedVideoId] = useState<string | number | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [healthHint, setHealthHint] = useState('');
 
-  // Watch Together modal state
   const [watchTogetherVideo, setWatchTogetherVideo] = useState<MediaVideoItem | null>(null);
   const [watchTogetherOpen, setWatchTogetherOpen] = useState(false);
 
@@ -60,7 +60,7 @@ export const Dashboard: React.FC = () => {
         api.getRooms(),
       ]);
       if (videosRes.status === 'fulfilled') {
-        setVideos(shuffleVideos(Array.isArray(videosRes.value) ? videosRes.value : []));
+        setVideos(Array.isArray(videosRes.value) ? videosRes.value : []);
       }
       if (roomsRes.status === 'fulfilled') {
         setRooms(Array.isArray(roomsRes.value) ? roomsRes.value.filter((r) => r.active) : []);
@@ -69,7 +69,7 @@ export const Dashboard: React.FC = () => {
         const primaryErr =
           videosRes.reason instanceof Error
             ? videosRes.reason.message
-            : 'Unable to load home feed from Movbee.';
+            : 'Unable to load workspace data from Movbee.';
         setError(primaryErr);
         const health = await api.checkServerHealth(4000);
         if (!health.ok && health.message) {
@@ -80,7 +80,7 @@ export const Dashboard: React.FC = () => {
           videosRes.status === 'rejected' ? videosRes.reason : roomsRes.status === 'rejected' ? roomsRes.reason : null;
         setError(
           partialReason instanceof Error
-            ? `Some home data could not be loaded: ${partialReason.message}`
+            ? `Some home sections could not be loaded: ${partialReason.message}`
             : 'Some home sections could not be loaded.'
         );
       }
@@ -111,30 +111,6 @@ export const Dashboard: React.FC = () => {
     void loadHomeData();
   }, [loadHomeData]);
 
-  const handleOpenWatchTogetherById = useCallback(
-    (videoId: string | number) => {
-      const matched = videos.find((v) => String(v.id) === String(videoId)) || null;
-      setWatchTogetherVideo(matched);
-      setWatchTogetherOpen(true);
-    },
-    [videos]
-  );
-
-  const handleJoinRoomQuick = async (room: RoomSummary) => {
-    try {
-      const joined = await api.joinRoom(room.code);
-      markRoomJustJoined(joined.code);
-      navigate(`/room/${joined.code}`);
-    } catch (err: unknown) {
-      const classified = classifyRoomJoinError(err);
-      if (classified.kind === 'password_required') {
-        navigate(`/room/${room.code}`);
-        return;
-      }
-      setError(classified.message || 'Unable to enter room.');
-    }
-  };
-
   const playableVideos = useMemo(
     () => videos.filter((v) => isPlayableMediaItem(v)),
     [videos]
@@ -143,26 +119,10 @@ export const Dashboard: React.FC = () => {
   const featuredVideo = useMemo(() => {
     if (playableVideos.length === 0) return null;
     const streamable = playableVideos.find((v) => (v.source || '').toLowerCase() !== 'local');
-    const defaultVideo = streamable || playableVideos[0];
-    return playableVideos.find((v) => String(v.id) === String(featuredVideoId)) || defaultVideo;
-  }, [featuredVideoId, playableVideos]);
+    return streamable || playableVideos[0];
+  }, [playableVideos]);
 
   const recentlyAddedVideos = useMemo(() => playableVideos.slice(0, 10), [playableVideos]);
-
-  useEffect(() => {
-    if (featuredVideoId !== null && !playableVideos.some((v) => String(v.id) === String(featuredVideoId))) {
-      setFeaturedVideoId(null);
-    }
-  }, [featuredVideoId, playableVideos]);
-
-  const handlePreviewComplete = useCallback(() => {
-    if (recentlyAddedVideos.length < 2) return;
-    const currentIndex = recentlyAddedVideos.findIndex(
-      (item) => String(item.id) === String(featuredVideo?.id)
-    );
-    const next = recentlyAddedVideos[(currentIndex + 1) % recentlyAddedVideos.length];
-    if (next) setFeaturedVideoId(next.id);
-  }, [featuredVideo?.id, recentlyAddedVideos]);
 
   const videoLookup = useMemo(() => {
     const map = new Map<string, MediaVideoItem>();
@@ -183,6 +143,31 @@ export const Dashboard: React.FC = () => {
     return { uploaded, drive, local };
   }, [playableVideos]);
 
+  const handleOpenWatchTogetherById = useCallback(
+    (videoId: string | number) => {
+      const matched = playableVideos.find((v) => String(v.id) === String(videoId)) || null;
+      setWatchTogetherVideo(matched);
+      setWatchTogetherOpen(true);
+    },
+    [playableVideos]
+  );
+
+  const handleJoinRoomQuick = async (room: RoomSummary) => {
+    setError('');
+    try {
+      const joined = await api.joinRoom(room.code);
+      markRoomJustJoined(joined.code);
+      navigate(`/room/${joined.code}`);
+    } catch (err: unknown) {
+      const classified = classifyRoomJoinError(err);
+      if (classified.kind === 'password_required') {
+        navigate(`/room/${room.code}`);
+        return;
+      }
+      setError(classified.message || 'Unable to enter room.');
+    }
+  };
+
   const handlePlayVideo = (video: MediaVideoItem) => {
     if ((video.source || '').toLowerCase() === 'local') {
       setWatchTogetherVideo(video);
@@ -201,6 +186,8 @@ export const Dashboard: React.FC = () => {
     }
   };
 
+  const greetingName = userProfile?.fullName || userProfile?.username || 'Workspace';
+
   return (
     <AppShell
       activeRoomsCount={rooms.length}
@@ -210,8 +197,40 @@ export const Dashboard: React.FC = () => {
       userProfile={userProfile}
     >
       <div className="space-y-8">
+        {/* Personalized Header + Quick Actions */}
+        <PageHeader
+          eyebrow={isAdmin ? 'Host Workspace' : 'Viewer Workspace'}
+          title={greetingName}
+          description={`${rooms.length} active watch ${rooms.length === 1 ? 'room' : 'rooms'} · ${playableVideos.length} playable ${playableVideos.length === 1 ? 'video' : 'videos'}`}
+          actions={
+            <>
+              {isAdmin ? (
+                <Button variant="brand" size="sm" onClick={() => navigate('/rooms?tab=create')}>
+                  <Plus className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
+                  Create Watch Room
+                </Button>
+              ) : (
+                <Button variant="brand" size="sm" onClick={() => navigate('/rooms?tab=join')}>
+                  <Users className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                  Join Watch Room
+                </Button>
+              )}
+              <Button variant="secondary" size="sm" onClick={() => navigate('/rooms?tab=browser')}>
+                <Globe className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                Shared Browser
+              </Button>
+              {isAdmin && (
+                <Button variant="secondary" size="sm" onClick={() => navigate('/import-source')}>
+                  <UploadCloud className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                  Import Source
+                </Button>
+              )}
+            </>
+          }
+        />
+
         {error && (
-          <AlertBanner tone="error" title="Could not load home">
+          <AlertBanner tone="error" title="Could not load workspace feed">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
               <div className="space-y-0.5">
                 <p>{error}</p>
@@ -232,155 +251,160 @@ export const Dashboard: React.FC = () => {
           </AlertBanner>
         )}
 
-        {/* Quick Utility Action Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <StatusBadge tone={isAdmin ? 'brand' : 'neutral'} dot>
-              {isAdmin ? 'Host / Admin Workspace' : 'Viewer Workspace'}
-            </StatusBadge>
-            <span className="text-xs text-[var(--mb-text-muted)]">
-              {rooms.length} active {rooms.length === 1 ? 'room' : 'rooms'} • {playableVideos.length}{' '}
-              {playableVideos.length === 1 ? 'video' : 'videos'}
-            </span>
+        {/* Spotlight + Library Overview Bento */}
+        {loading ? (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            <SkeletonBlock className="lg:col-span-8 h-64 rounded-2xl" />
+            <SkeletonBlock className="lg:col-span-4 h-64 rounded-2xl" />
           </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {isAdmin ? (
-              <Button variant="primary" size="sm" onClick={() => navigate('/rooms?tab=create')}>
-                <Plus className="h-4 w-4" aria-hidden="true" />
-                Create Watch Room
-              </Button>
-            ) : (
-              <Button variant="primary" size="sm" onClick={() => navigate('/rooms?tab=join')}>
-                <Users className="h-4 w-4" aria-hidden="true" />
-                Join by Code
-              </Button>
-            )}
-            {isAdmin && (
-              <Button variant="secondary" size="sm" onClick={() => navigate('/rooms?tab=join')}>
-                <Users className="h-4 w-4 text-[#8B5CF6]" aria-hidden="true" />
-                Join Room
-              </Button>
-            )}
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => void loadHomeData()}
-              aria-label="Refresh home feed"
-              className="px-2.5"
-            >
-              <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
-            </Button>
-          </div>
-        </div>
-
-        {/* Hero Featured Section */}
-        {loading && videos.length === 0 ? (
-          <SkeletonBlock className="h-72 w-full rounded-3xl" />
         ) : (
-          <FeaturedVideoCard
-            video={featuredVideo}
-            playlist={recentlyAddedVideos}
-            isAdmin={isAdmin}
-            onSelectVideo={(video) => setFeaturedVideoId(video.id)}
-            onPreviewComplete={handlePreviewComplete}
-            onPlay={handlePlayVideo}
-            onWatchTogether={(video) => {
-              setWatchTogetherVideo(video);
-              setWatchTogetherOpen(true);
-            }}
-            onPrimaryFallbackAction={() =>
-              navigate(isAdmin ? '/rooms?action=create' : '/rooms?action=join')
-            }
-            onSecondaryFallbackAction={() => navigate(isAdmin ? '/import-source' : '/rooms')}
-          />
-        )}
-
-        {/* Continue Watching (only shown when real browser history exists) */}
-        {continueWatching.length > 0 && (
-          <HorizontalMediaScroller
-            title="Continue Watching"
-            subtitle="Pick up where you left off in your media preview"
-          >
-            {continueWatching.map((entry) => (
-              <ContinueWatchingCard
-                key={entry.videoId}
-                entry={entry}
-                video={videoLookup.get(String(entry.videoId))}
-                onResume={handleResumeContinueWatching}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+            <div className="lg:col-span-8">
+              <FeaturedVideoCard
+                video={featuredVideo}
+                isAdmin={isAdmin}
+                onPlay={handlePlayVideo}
+                onWatchTogether={(video) => {
+                  setWatchTogetherVideo(video);
+                  setWatchTogetherOpen(true);
+                }}
+                onPrimaryFallbackAction={() =>
+                  navigate(isAdmin ? '/rooms?tab=create' : '/rooms?tab=join')
+                }
+                onSecondaryFallbackAction={() =>
+                  navigate(isAdmin ? '/import-source' : '/rooms')
+                }
               />
-            ))}
-          </HorizontalMediaScroller>
+            </div>
+
+            {/* Library Overview Summary */}
+            <aside className="lg:col-span-4 rounded-2xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-5 flex flex-col justify-between gap-4">
+              <div>
+                <h2 className="text-sm font-semibold text-[var(--mb-text-primary)]">Library Overview</h2>
+                <p className="text-xs text-[var(--mb-text-muted)] mt-0.5">
+                  Available sources in your workspace
+                </p>
+              </div>
+
+              <dl className="space-y-2.5 text-sm">
+                <div className="flex items-center justify-between py-1.5 border-b border-[var(--mb-border-subtle)]">
+                  <dt className="text-xs text-[var(--mb-text-muted)]">Active Watch Rooms</dt>
+                  <dd className="font-mono font-semibold text-[var(--mb-text-primary)] tabular-nums">
+                    {rooms.length}
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between py-1.5 border-b border-[var(--mb-border-subtle)]">
+                  <dt className="text-xs text-[var(--mb-text-muted)]">Uploaded Videos</dt>
+                  <dd className="font-mono font-semibold text-[var(--mb-text-primary)] tabular-nums">
+                    {sourceCounts.uploaded}
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between py-1.5 border-b border-[var(--mb-border-subtle)]">
+                  <dt className="text-xs text-[var(--mb-text-muted)]">Google Drive Items</dt>
+                  <dd className="font-mono font-semibold text-[var(--mb-text-primary)] tabular-nums">
+                    {sourceCounts.drive}
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between py-1.5">
+                  <dt className="text-xs text-[var(--mb-text-muted)]">Local Reference Files</dt>
+                  <dd className="font-mono font-semibold text-[var(--mb-text-primary)] tabular-nums">
+                    {sourceCounts.local}
+                  </dd>
+                </div>
+              </dl>
+
+              <Button
+                variant="secondary"
+                size="sm"
+                fullWidth
+                onClick={() => navigate('/explore')}
+              >
+                Browse All Media
+              </Button>
+            </aside>
+          </div>
         )}
 
-        {/* Active Watch Together Rooms */}
-        <section aria-label="Watch Together Rooms">
-          {rooms.length > 0 ? (
+        {/* Recently Accessed / Continue Watching */}
+        {continueWatching.length > 0 && (
+          <section aria-label="Continue Watching">
             <HorizontalMediaScroller
-              title="Watch Together"
-              subtitle="Live synchronized rooms currently open in Movbee"
-              actionLabel="All Rooms"
-              actionTo="/rooms"
+              title="Recently Accessed"
+              subtitle="Pick up preview playback right where you paused"
             >
-              {rooms.map((room) => (
-                <RoomCard
-                  key={room.code}
-                  room={room}
-                  onJoin={handleJoinRoomQuick}
-                  className="w-72 sm:w-80 shrink-0 snap-start"
+              {continueWatching.map((entry) => (
+                <ContinueWatchingCard
+                  key={entry.videoId}
+                  entry={entry}
+                  video={videoLookup.get(String(entry.videoId))}
+                  onResume={handleResumeContinueWatching}
                 />
               ))}
             </HorizontalMediaScroller>
+          </section>
+        )}
+
+        {/* Active Watch Rooms */}
+        <section aria-label="Active Watch Rooms">
+          <SectionHeader
+            title="Active Watch Rooms"
+            subtitle="Jump into an open screening or start a synchronized session"
+            actionLabel="All Rooms"
+            actionTo="/rooms"
+          />
+
+          {loading ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              <SkeletonBlock className="h-44 rounded-xl" />
+              <SkeletonBlock className="h-44 rounded-xl" />
+              <SkeletonBlock className="h-44 rounded-xl hidden lg:block" />
+            </div>
+          ) : rooms.length === 0 ? (
+            <EmptyState
+              icon={<Tv className="w-5 h-5" aria-hidden="true" />}
+              title="No active watch rooms"
+              description={
+                isAdmin
+                  ? 'Create a synchronized watch room for videos, YouTube, or Shared Browser.'
+                  : 'Enter a room code in Watch Together whenever a host shares one with you.'
+              }
+              action={
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => navigate(isAdmin ? '/rooms?tab=create' : '/rooms?tab=join')}
+                >
+                  {isAdmin ? 'Create Watch Room' : 'Join by Room Code'}
+                </Button>
+              }
+            />
           ) : (
-            <div>
-              <SectionHeader
-                title="Watch Together"
-                subtitle="Host or join synchronized movie nights, YouTube sessions, and shared browsers"
-                actionLabel="Open Rooms"
-                actionTo="/rooms"
-              />
-              <div className="rounded-2xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-6">
-                <EmptyState
-                  icon={<Tv className="w-6 h-6" aria-hidden="true" />}
-                  title="No active watch rooms right now"
-                  description={
-                    isAdmin
-                      ? 'Create a watch room with an optional password to invite friends and start watching together.'
-                      : 'Ask your host for a room code or open the Rooms hub to join when a session starts.'
-                  }
-                  action={
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      onClick={() => navigate(isAdmin ? '/rooms?action=create' : '/rooms?action=join')}
-                    >
-                      {isAdmin ? 'Create Watch Room' : 'Join with Code'}
-                    </Button>
-                  }
-                />
-              </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {rooms.slice(0, 6).map((room) => (
+                <RoomCard key={room.code} room={room} onJoin={handleJoinRoomQuick} />
+              ))}
             </div>
           )}
         </section>
 
-        {/* Recently Added Videos Scroller */}
+        {/* Recently Added Videos */}
         <section aria-label="Recently Added Videos">
-          {loading && videos.length === 0 ? (
-            <div className="space-y-4">
-              <SectionHeader title="Recently Added" actionLabel="Explore All" actionTo="/explore" />
+          {loading ? (
+            <div>
+              <SectionHeader title="Recently Added" actionLabel="Timeline" actionTo="/recent" />
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                <SkeletonBlock className="h-56 w-full rounded-2xl" />
-                <SkeletonBlock className="h-56 w-full rounded-2xl" />
-                <SkeletonBlock className="h-56 w-full rounded-2xl hidden lg:block" />
-                <SkeletonBlock className="h-56 w-full rounded-2xl hidden lg:block" />
+                <SkeletonBlock className="h-52 rounded-xl" />
+                <SkeletonBlock className="h-52 rounded-xl" />
+                <SkeletonBlock className="h-52 rounded-xl hidden lg:block" />
+                <SkeletonBlock className="h-52 rounded-xl hidden lg:block" />
               </div>
             </div>
           ) : recentlyAddedVideos.length > 0 ? (
             <HorizontalMediaScroller
-              title={searchQuery.trim() ? `Search Results for "${searchQuery}"` : 'Your Videos'}
-              subtitle="Browse your videos, switch posters, or start a synchronized Watch Together room"
-              actionLabel="Browse Library"
-              actionTo="/explore"
+              title="Recently Added"
+              subtitle="Play immediately or open inside a synchronized Watch Together room"
+              actionLabel="View Timeline"
+              actionTo="/recent"
             >
               {recentlyAddedVideos.map((vid) => (
                 <VideoCard
@@ -397,69 +421,63 @@ export const Dashboard: React.FC = () => {
             </HorizontalMediaScroller>
           ) : (
             <div>
-              <SectionHeader title="Media Library" actionLabel="Explore" actionTo="/explore" />
-              <div className="rounded-2xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-6">
-                <EmptyState
-                  icon={<Film className="w-6 h-6" aria-hidden="true" />}
-                  title={searchQuery.trim() ? 'No matching videos found' : 'No videos uploaded yet'}
-                  description={
-                    searchQuery.trim()
-                      ? 'Try another keyword or clear your search filter.'
-                      : isAdmin
-                      ? 'Open Import Source to upload a video or import a Google Drive folder.'
-                      : 'Videos added by your room hosts will appear here automatically.'
-                  }
-                  action={
-                    isAdmin && !searchQuery.trim() ? (
-                      <Button variant="primary" size="sm" onClick={() => navigate('/import-source')}>
-                        Open Import Source
-                      </Button>
-                    ) : undefined
-                  }
-                />
-              </div>
+              <SectionHeader title="Recently Added" actionLabel="Explore" actionTo="/explore" />
+              <EmptyState
+                icon={<Film className="w-5 h-5" aria-hidden="true" />}
+                title={searchQuery.trim() ? 'No matching videos found' : 'No videos imported yet'}
+                description={
+                  searchQuery.trim()
+                    ? 'Try another keyword or clear your search filter.'
+                    : isAdmin
+                    ? 'Head to Import Source to upload videos or link a Google Drive folder.'
+                    : 'Videos imported by your hosts or added to your rooms appear here.'
+                }
+                action={
+                  isAdmin && !searchQuery.trim() ? (
+                    <Button variant="brand" size="sm" onClick={() => navigate('/import-source')}>
+                      Open Import Source
+                    </Button>
+                  ) : undefined
+                }
+              />
             </div>
           )}
         </section>
 
-        {/* Source Categories Strip (strictly mapped to real backend video sources & rooms) */}
-        <section aria-label="Browse by Source">
+        {/* Source Shortcuts */}
+        <section aria-label="Browse Sources">
           <SectionHeader
-            title="Browse Sources & Spaces"
-            subtitle="Jump directly into filtered media collections or interactive rooms"
+            title="Sources &amp; Spaces"
+            subtitle="Jump directly to filtered library views or collaborative rooms"
           />
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <CategoryCard
-              title="All Library Media"
-              description="Browse every uploaded and Drive-linked video ready for streaming."
-              countLabel={`${playableVideos.length} items`}
+              title="All Media"
+              description="Browse every uploaded, Drive, and local item."
+              countLabel={`${playableVideos.length}`}
               icon={Film}
-              accent="crimson"
               onClick={() => navigate('/explore')}
             />
             <CategoryCard
-              title="Uploaded Media"
-              description="Direct server-hosted MP4 and WebM files."
-              countLabel={`${sourceCounts.uploaded} files`}
+              title="Uploaded Files"
+              description="Videos stored directly on your Movbee server."
+              countLabel={`${sourceCounts.uploaded}`}
               icon={HardDrive}
-              accent="blue"
               onClick={() => navigate('/explore?source=upload')}
             />
             <CategoryCard
-              title="Google Drive Cloud"
-              description="Stream directly from imported public Google Drive folders."
-              countLabel={`${sourceCounts.drive} items`}
+              title="Google Drive"
+              description="Stream directly from Drive imports and folders."
+              countLabel={`${sourceCounts.drive}`}
               icon={Cloud}
-              accent="purple"
               onClick={() => navigate('/explore?source=drive')}
             />
             <CategoryCard
-              title="Watch & Shared Browser"
-              description="Co-watch rooms, YouTube theater, and synchronized web browsing."
-              countLabel={`${rooms.length} active`}
-              icon={Users}
-              accent="emerald"
-              onClick={() => navigate('/rooms')}
+              title="Shared Browser"
+              description="Launch collaborative browsing or YouTube rooms."
+              countLabel={`${rooms.length} live`}
+              icon={Globe}
+              onClick={() => navigate('/rooms?tab=browser')}
             />
           </div>
         </section>
@@ -475,12 +493,3 @@ export const Dashboard: React.FC = () => {
     </AppShell>
   );
 };
-
-function shuffleVideos(items: MediaVideoItem[]): MediaVideoItem[] {
-  const shuffled = [...items];
-  for (let index = shuffled.length - 1; index > 0; index -= 1) {
-    const swapIndex = Math.floor(Math.random() * (index + 1));
-    [shuffled[index], shuffled[swapIndex]] = [shuffled[swapIndex], shuffled[index]];
-  }
-  return shuffled;
-}

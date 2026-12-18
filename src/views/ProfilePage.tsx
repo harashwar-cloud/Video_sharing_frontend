@@ -2,27 +2,30 @@ import React, { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   CheckCircle2,
-  FileText,
   HardDrive,
-  Info,
+  Lock,
   LogOut,
   Mail,
-  Monitor,
-  Moon,
   PanelLeftClose,
   ShieldCheck,
-  Sun,
   Unlink,
   User as UserIcon,
 } from 'lucide-react';
-import { Card } from '@astryxdesign/core/Card';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Switch } from '@astryxdesign/core/Switch';
 import { useToast } from '@astryxdesign/core/Toast';
 import { AppShell } from '../components/layout/AppShell';
-import { AlertBanner, Button, SkeletonBlock, StatusBadge, UserAvatar } from '../components/ui';
+import {
+  AlertBanner,
+  Button,
+  PageHeader,
+  SkeletonBlock,
+  StatusBadge,
+  ThemeModeSelector,
+  UserAvatar,
+} from '../components/ui';
 import { useMediaPlayback } from '../context/MediaPlaybackContext';
-import { useMovbeeTheme, type MovbeeColorMode, type MovbeeThemeFamily } from '../context/ThemeContext';
+import { useMovbeeTheme, type MovbeeThemeFamily } from '../context/ThemeContext';
 import { api, clearAuthData, getToken, setAuthData } from '../services/api';
 import { isTeamMemberUser, type UserProfileResponse } from '../utils/authValidation.ts';
 import { formatDriveUserError, type DriveOAuthStatus } from '../utils/googleDriveHelpers';
@@ -34,7 +37,7 @@ export const ProfilePage: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const { stopPlayback, continueWatching } = useMediaPlayback();
-  const { mode, themeFamily, setMode, setThemeFamily } = useMovbeeTheme();
+  const { themeFamily, setThemeFamily } = useMovbeeTheme();
   const showToast = useToast();
 
   const [profile, setProfile] = useState<UserProfileResponse | null>(null);
@@ -132,14 +135,12 @@ export const ProfilePage: React.FC = () => {
 
   const handleToggleSidebarDefault = (next: boolean) => {
     setSidebarCompact(next);
-    if (typeof window !== 'undefined') {
-      try {
-        window.localStorage.setItem(SIDEBAR_COLLAPSE_KEY, next ? '1' : '0');
-        window.dispatchEvent(new CustomEvent('movbee:sidebar-collapse', { detail: next }));
-      } catch {}
-    }
+    try {
+      window.localStorage.setItem(SIDEBAR_COLLAPSE_KEY, next ? '1' : '0');
+      window.dispatchEvent(new CustomEvent('movbee:sidebar-collapse', { detail: next }));
+    } catch {}
     showToast({
-      body: next ? 'Sidebar compact mode enabled' : 'Sidebar expanded mode enabled',
+      body: next ? 'Compact sidebar enabled' : 'Expanded sidebar enabled',
       uniqueID: 'sidebar-pref',
     });
   };
@@ -155,171 +156,140 @@ export const ProfilePage: React.FC = () => {
 
   return (
     <AppShell userProfile={profile}>
-      <div className="max-w-4xl mx-auto space-y-6">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[var(--mb-text-primary)]">
-            Profile &amp; Account Settings
-          </h1>
-          <p className="mt-1 text-sm text-[var(--mb-text-muted)]">
-            View your verified Movbee identity, role status, appearance theme, and workspace
-            preferences.
-          </p>
-        </div>
+      <div className="max-w-4xl space-y-6">
+        <PageHeader
+          eyebrow="Account"
+          title="Profile & Settings"
+          description="Manage your Movbee identity, appearance theme, sidebar behavior, Google Drive integration, and privacy settings."
+          actions={
+            <Button variant="danger" size="sm" onClick={handleLogout}>
+              <LogOut className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+              Sign Out
+            </Button>
+          }
+        />
 
         {error && <AlertBanner tone="error">{error}</AlertBanner>}
 
         {loading && !profile ? (
-          <SkeletonBlock className="h-52 w-full rounded-3xl" />
+          <div className="space-y-4">
+            <SkeletonBlock className="h-32 rounded-xl" />
+            <SkeletonBlock className="h-48 rounded-xl" />
+          </div>
         ) : profile ? (
           <div className="space-y-6">
-            {/* Identity Card */}
-            <Card padding={6} className="rounded-3xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)]">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-6">
-                <div className="flex items-center gap-4 min-w-0">
-                  <UserAvatar username={profile.username} isHost={isAdmin} size="lg" />
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="text-xl font-bold text-[var(--mb-text-primary)] truncate">
-                        {profile.fullName || profile.username}
-                      </h2>
-                      <StatusBadge tone={isAdmin ? 'brand' : 'neutral'} dot>
-                        {isAdmin ? 'Admin' : 'Viewer'}
+            {/* Profile Identity Strip */}
+            <section className="rounded-xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-center gap-4 min-w-0">
+                <UserAvatar username={profile.username} isHost={isAdmin} size="lg" />
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-lg font-semibold text-[var(--mb-text-primary)] truncate">
+                      {profile.fullName || profile.username}
+                    </h2>
+                    <StatusBadge tone={isAdmin ? 'brand' : 'neutral'} dot>
+                      {isAdmin ? 'Admin' : 'Viewer'}
+                    </StatusBadge>
+                    {hasTeamAccess && <StatusBadge tone="info">Movbee Team</StatusBadge>}
+                    {profile.emailVerified && (
+                      <StatusBadge tone="success">
+                        <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
+                        Verified
                       </StatusBadge>
-                      {hasTeamAccess && (
-                        <StatusBadge tone="info">Movbee Team</StatusBadge>
-                      )}
-                      {profile.emailVerified && (
-                        <StatusBadge tone="success">
-                          <CheckCircle2 className="h-3 w-3 inline mr-1" aria-hidden="true" />
-                          Verified
-                        </StatusBadge>
-                      )}
-                    </div>
-                    <p className="mt-1 text-xs text-[var(--mb-text-muted)]">@{profile.username}</p>
-                    <p className="mt-1.5 text-sm text-[var(--mb-text-muted)] flex items-center gap-1.5 truncate">
-                      <Mail className="h-4 w-4 shrink-0" aria-hidden="true" />
-                      {profile.email || 'No email on file'}
-                    </p>
+                    )}
                   </div>
-                </div>
-
-                <div className="flex items-center gap-2 shrink-0">
-                  {isAdmin && (
-                    <Button variant="secondary" size="sm" onClick={() => navigate('/import-source')}>
-                      <ShieldCheck className="h-4 w-4 text-[var(--mb-accent-primary)]" aria-hidden="true" />
-                      Import Source
-                    </Button>
-                  )}
-                  <Button variant="danger" size="sm" onClick={handleLogout}>
-                    <LogOut className="h-4 w-4" aria-hidden="true" />
-                    Sign Out
-                  </Button>
+                  <p className="text-xs font-mono text-[var(--mb-text-muted)] truncate">
+                    @{profile.username}
+                  </p>
+                  <p className="text-xs text-[var(--mb-text-secondary)] flex items-center gap-1.5 truncate">
+                    <Mail className="w-3.5 h-3.5 shrink-0 text-[var(--mb-text-muted)]" aria-hidden="true" />
+                    {profile.email || 'No email on file'}
+                  </p>
                 </div>
               </div>
-            </Card>
 
-            {/* Account Metadata Details & Preferences */}
-            <section id="account" className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="rounded-2xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-5 space-y-3">
-                <h3 className="text-sm font-bold text-[var(--mb-text-primary)] flex items-center gap-2">
-                  <UserIcon className="h-4 w-4 text-[var(--mb-accent-secondary)]" aria-hidden="true" />
-                  Authentication &amp; Role Status
+              {isAdmin && (
+                <div className="flex flex-wrap gap-2 shrink-0">
+                  <Button variant="secondary" size="sm" onClick={() => navigate('/import-source')}>
+                    Import Source
+                  </Button>
+                  <Button variant="ghost" size="sm" onClick={() => navigate('/admin')}>
+                    <ShieldCheck className="w-3.5 h-3.5 text-[var(--mb-accent-control)]" aria-hidden="true" />
+                    Console
+                  </Button>
+                </div>
+              )}
+            </section>
+
+            {/* Auth Details + Appearance Preferences */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+              {/* Authentication Info */}
+              <section
+                id="account"
+                className="rounded-xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-5 space-y-4"
+              >
+                <h3 className="text-sm font-semibold text-[var(--mb-text-primary)] flex items-center gap-2">
+                  <UserIcon className="w-4 h-4 text-[var(--mb-text-secondary)]" strokeWidth={1.75} aria-hidden="true" />
+                  Authentication &amp; Role
                 </h3>
                 <dl className="space-y-2.5 text-xs">
-                  <div className="flex items-center justify-between border-b border-[var(--mb-border-subtle)] pb-2">
-                    <dt className="text-[var(--mb-text-muted)]">Account Type</dt>
-                    <dd className="font-semibold text-[var(--mb-text-primary)]">
-                      {isAdmin ? 'Admin' : 'Viewer'}
+                  <div className="flex items-center justify-between py-1.5 border-b border-[var(--mb-border-subtle)]">
+                    <dt className="text-[var(--mb-text-muted)]">Account Role</dt>
+                    <dd className="font-medium text-[var(--mb-text-primary)]">
+                      {isAdmin ? 'Admin (Host)' : 'Viewer'}
                     </dd>
                   </div>
-                  <div className="flex items-center justify-between border-b border-[var(--mb-border-subtle)] pb-2">
-                    <dt className="text-[var(--mb-text-muted)]">Sign-In Method</dt>
-                    <dd className="font-semibold text-[var(--mb-text-primary)] capitalize">
+                  <div className="flex items-center justify-between py-1.5 border-b border-[var(--mb-border-subtle)]">
+                    <dt className="text-[var(--mb-text-muted)]">Sign-In Provider</dt>
+                    <dd className="font-medium text-[var(--mb-text-primary)] capitalize">
                       {profile.authProvider === 'google' ? 'Google' : 'Email & Password'}
                     </dd>
                   </div>
-                  <div className="flex items-center justify-between">
-                    <dt className="text-[var(--mb-text-muted)]">Google Sign-In</dt>
-                    <dd className="font-semibold text-[var(--mb-text-primary)]">
-                      {profile.googleLinked ? 'Linked to account' : 'Not linked'}
+                  <div className="flex items-center justify-between py-1.5">
+                    <dt className="text-[var(--mb-text-muted)]">Google Sign-In Link</dt>
+                    <dd className="font-medium text-[var(--mb-text-primary)]">
+                      {profile.googleLinked ? 'Linked' : 'Not linked'}
                     </dd>
                   </div>
-                  <p className="text-[11px] text-[var(--mb-text-muted)] pt-1">
-                    Signing in with Google is separate from connecting read-only Google Drive media access below.
-                  </p>
-                  {profile.authorizedBy && (
-                    <div className="flex items-center justify-between border-t border-[var(--mb-border-subtle)] pt-2">
-                      <dt className="text-[var(--mb-text-muted)]">Authorized By</dt>
-                      <dd className="font-semibold text-[var(--mb-text-primary)]">{profile.authorizedBy}</dd>
-                    </div>
-                  )}
                 </dl>
-              </div>
+                <p className="text-[11px] text-[var(--mb-text-muted)] leading-relaxed">
+                  Signing in with Google authenticates your profile separately from connecting Google Drive media access below.
+                </p>
+              </section>
 
-              {/* Workspace & Appearance Preferences powered by Astryx Switch + SegmentedControl */}
-              <div
+              {/* Appearance & Sidebar Settings */}
+              <section
                 id="preferences"
-                className="rounded-2xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-5 space-y-4"
+                className="rounded-xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-5 space-y-4"
               >
-                <h3 className="text-sm font-bold text-[var(--mb-text-primary)] flex items-center gap-2">
-                  <PanelLeftClose className="h-4 w-4 text-[var(--mb-accent-control)]" aria-hidden="true" />
-                  Appearance &amp; Interface Preferences
+                <h3 className="text-sm font-semibold text-[var(--mb-text-primary)] flex items-center gap-2">
+                  <PanelLeftClose className="w-4 h-4 text-[var(--mb-text-secondary)]" strokeWidth={1.75} aria-hidden="true" />
+                  Appearance &amp; Workspace
                 </h3>
 
-                <div className="space-y-2 rounded-xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-muted)]/60 p-3.5">
-                  <p className="text-xs font-semibold text-[var(--mb-text-primary)]">Color Theme</p>
-                  <SegmentedControl
-                    label="Color Theme"
-                    layout="fill"
-                    size="sm"
-                    value={mode}
-                    onChange={(next) => {
-                      const chosen = next as MovbeeColorMode;
-                      setMode(chosen);
-                      showToast({
-                        body: `Theme set to ${chosen === 'system' ? 'System' : chosen === 'light' ? 'Light' : 'Dark'} mode`,
-                        uniqueID: 'theme-mode-change',
-                      });
-                    }}
-                  >
-                    <SegmentedControlItem
-                      value="dark"
-                      label="Dark"
-                      icon={<Moon className="w-3.5 h-3.5" aria-hidden="true" />}
-                    />
-                    <SegmentedControlItem
-                      value="light"
-                      label="Light"
-                      icon={<Sun className="w-3.5 h-3.5" aria-hidden="true" />}
-                    />
-                    <SegmentedControlItem
-                      value="system"
-                      label="System"
-                      icon={<Monitor className="w-3.5 h-3.5" aria-hidden="true" />}
-                    />
-                  </SegmentedControl>
-
-                  <div className="pt-2">
-                    <p className="text-[11px] font-medium text-[var(--mb-text-muted)] mb-1.5">
-                      Astryx Design Palette
-                    </p>
-                    <SegmentedControl
-                      label="Astryx Design Palette"
-                      layout="fill"
-                      size="sm"
-                      value={themeFamily}
-                      onChange={(next) => setThemeFamily(next as MovbeeThemeFamily)}
-                    >
-                      <SegmentedControlItem value="movbee" label="Movbee Accent" />
-                      <SegmentedControlItem value="neutral" label="Astryx Neutral" />
-                    </SegmentedControl>
-                  </div>
+                <div className="space-y-2">
+                  <p className="text-xs font-medium text-[var(--mb-text-secondary)]">Theme</p>
+                  <ThemeModeSelector />
                 </div>
 
-                <div className="rounded-xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-muted)]/60 p-3.5">
+                <div className="space-y-2">
+                  <p className="text-xs font-medium text-[var(--mb-text-secondary)]">Surface Palette</p>
+                  <SegmentedControl
+                    label="Design palette"
+                    layout="fill"
+                    size="sm"
+                    value={themeFamily}
+                    onChange={(next) => setThemeFamily(next as MovbeeThemeFamily)}
+                  >
+                    <SegmentedControlItem value="movbee" label="Movbee Studio" />
+                    <SegmentedControlItem value="neutral" label="Neutral" />
+                  </SegmentedControl>
+                </div>
+
+                <div className="pt-1 border-t border-[var(--mb-border-subtle)]">
                   <Switch
                     label="Compact Left Sidebar"
-                    description="Keep the desktop navigation rail collapsed by default."
+                    description="Collapse desktop navigation rail to icons"
                     value={sidebarCompact}
                     onChange={handleToggleSidebarDefault}
                     labelPosition="start"
@@ -327,33 +297,24 @@ export const ProfilePage: React.FC = () => {
                     width="100%"
                   />
                 </div>
-
-                <div className="rounded-xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-muted)]/60 p-3.5 flex items-center justify-between text-xs">
-                  <span className="text-[var(--mb-text-muted)]">Continue Watching items saved locally</span>
-                  <span className="font-semibold text-[var(--mb-text-primary)]">{continueWatching.length}</span>
-                </div>
-              </div>
-            </section>
+              </section>
+            </div>
 
             {/* Google Drive Connection */}
-            <section className="rounded-2xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-5 space-y-4">
+            <section className="rounded-xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h3 className="text-sm font-bold text-[var(--mb-text-primary)] flex items-center gap-2">
-                    <HardDrive className="h-4 w-4 text-blue-500" aria-hidden="true" />
-                    Google Drive Video Connection
+                  <h3 className="text-sm font-semibold text-[var(--mb-text-primary)] flex items-center gap-2">
+                    <HardDrive className="h-4 w-4 text-[var(--mb-accent-control)]" strokeWidth={1.75} aria-hidden="true" />
+                    Google Drive Media Access
                   </h3>
                   <p className="text-xs text-[var(--mb-text-muted)] mt-0.5">
-                    Authorize read-only access (drive.readonly) to stream videos from your Google Drive folders inside Watch Rooms.
+                    Grant read-only Drive scope to browse and stream your private folders inside rooms.
                   </p>
                 </div>
-                {driveStatus?.connected ? (
-                  <StatusBadge tone="success" dot>
-                    Connected
-                  </StatusBadge>
-                ) : (
-                  <StatusBadge tone="neutral">Disconnected</StatusBadge>
-                )}
+                <StatusBadge tone={driveStatus?.connected ? 'success' : 'neutral'} dot>
+                  {driveStatus?.connected ? 'Connected' : 'Not Connected'}
+                </StatusBadge>
               </div>
 
               {driveBanner && (
@@ -364,17 +325,17 @@ export const ProfilePage: React.FC = () => {
                 />
               )}
 
-              <div className="rounded-xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-muted)]/60 p-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="rounded-lg border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-muted)] p-4 flex flex-wrap items-center justify-between gap-3">
                 <div className="text-xs space-y-0.5">
-                  <p className="text-[var(--mb-text-primary)] font-semibold">
+                  <p className="font-medium text-[var(--mb-text-primary)]">
                     {driveLoading
-                      ? 'Checking Google Drive connection...'
+                      ? 'Checking Drive status...'
                       : driveStatus?.connected && driveStatus.connection?.googleAccountEmail
                         ? `Connected Drive account: ${driveStatus.connection.googleAccountEmail}`
-                        : 'Google Drive not connected'}
+                        : 'No Google Drive account connected'}
                   </p>
                   <p className="text-[var(--mb-text-muted)]">
-                    Requires explicit read-only Google Drive authorization (separate from Google Sign-In). Tokens are encrypted at rest and never shared with other room members.
+                    OAuth tokens are encrypted at rest and never exposed to other room participants.
                   </p>
                 </div>
 
@@ -387,8 +348,8 @@ export const ProfilePage: React.FC = () => {
                     disabled={driveBusy}
                     onClick={handleDisconnectDrive}
                   >
-                    <Unlink className="w-3.5 h-3.5" aria-hidden="true" />
-                    Disconnect Drive
+                    <Unlink className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+                    Disconnect
                   </Button>
                 ) : (
                   <Button
@@ -396,39 +357,37 @@ export const ProfilePage: React.FC = () => {
                     variant="primary"
                     size="sm"
                     loading={driveBusy}
-                    disabled={driveBusy}
+                    disabled={driveBusy || driveLoading}
                     onClick={handleConnectDrive}
                   >
-                    <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                    <HardDrive className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
                     Connect Google Drive
                   </Button>
                 )}
               </div>
             </section>
 
-            {/* Support & Legal Links */}
-            <section className="rounded-2xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-5">
-              <h3 className="text-sm font-bold text-[var(--mb-text-primary)] mb-3 flex items-center gap-2">
-                <Info className="h-4 w-4 text-[var(--mb-accent-primary)]" aria-hidden="true" />
-                About &amp; Policies
-              </h3>
-              <div className="flex flex-wrap gap-2">
-                {[
-                  { label: 'About Movbee', to: '/about' },
-                  { label: 'Contact Support', to: '/contact' },
-                  { label: 'Privacy Policy', to: '/privacy-policy' },
-                  { label: 'Terms of Service', to: '/terms' },
-                ].map((link) => (
-                  <Link
-                    key={link.to}
-                    to={link.to}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-muted)]/60 hover:bg-[var(--mb-bg-elevated)] px-3 py-2 text-xs font-medium text-[var(--mb-text-muted)] hover:text-[var(--mb-text-primary)] transition-colors"
-                  >
-                    <FileText className="h-3.5 w-3.5" aria-hidden="true" />
-                    {link.label}
-                  </Link>
-                ))}
+            {/* Privacy & Security */}
+            <section className="rounded-xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-5 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <h3 className="text-sm font-semibold text-[var(--mb-text-primary)] flex items-center gap-2">
+                  <Lock className="w-4 h-4 text-[var(--mb-text-secondary)]" strokeWidth={1.75} aria-hidden="true" />
+                  Privacy &amp; Security
+                </h3>
+                <span className="text-xs font-mono text-[var(--mb-text-muted)] tabular-nums">
+                  {continueWatching.length} resume item(s) saved locally
+                </span>
               </div>
+              <p className="text-xs text-[var(--mb-text-muted)] leading-relaxed">
+                Location sharing is opt-in per room session. Uploaded media remains private unless attached to a watch room. Review our{' '}
+                <Link to="/privacy-policy" className="text-[var(--mb-accent-control)] hover:underline">
+                  Privacy Policy
+                </Link>{' '}
+                or{' '}
+                <Link to="/terms" className="text-[var(--mb-accent-control)] hover:underline">
+                  Terms and Conditions
+                </Link>.
+              </p>
             </section>
           </div>
         ) : null}

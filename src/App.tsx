@@ -21,6 +21,7 @@ function lazyNamed<TModule extends Record<string, React.ComponentType<any>>>(
 
 const AboutPage = lazyNamed(() => import('./views/AboutPage'), 'AboutPage');
 const ContactPage = lazyNamed(() => import('./views/ContactPage'), 'ContactPage');
+const SupportPage = lazyNamed(() => import('./views/SupportPage'), 'SupportPage');
 const PrivacyPolicyPage = lazyNamed(() => import('./views/PrivacyPolicyPage'), 'PrivacyPolicyPage');
 const TermsPage = lazyNamed(() => import('./views/TermsPage'), 'TermsPage');
 const Login = lazyNamed(() => import('./views/Login'), 'Login');
@@ -28,8 +29,10 @@ const Register = lazyNamed(() => import('./views/Register'), 'Register');
 const VerifyEmail = lazyNamed(() => import('./views/VerifyEmail'), 'VerifyEmail');
 const Dashboard = lazyNamed(() => import('./views/Dashboard'), 'Dashboard');
 const ExplorePage = lazyNamed(() => import('./views/ExplorePage'), 'ExplorePage');
+const RecentlyAddedPage = lazyNamed(() => import('./views/RecentlyAddedPage'), 'RecentlyAddedPage');
 const RoomsPage = lazyNamed(() => import('./views/RoomsPage'), 'RoomsPage');
 const ImportSourcePage = lazyNamed(() => import('./views/ImportSourcePage'), 'ImportSourcePage');
+const AdminDashboardPage = lazyNamed(() => import('./views/AdminDashboardPage'), 'AdminDashboardPage');
 const ProfilePage = lazyNamed(() => import('./views/ProfilePage'), 'ProfilePage');
 const Room = lazyNamed(() => import('./views/Room'), 'Room');
 
@@ -144,6 +147,7 @@ function App() {
             <Route path="/" element={<LandingPage />} />
             <Route path="/about" element={<AboutPage />} />
             <Route path="/contact" element={<ContactPage />} />
+            <Route path="/support" element={<SupportPage />} />
             <Route path="/privacy-policy" element={<PrivacyPolicyPage />} />
             <Route path="/terms" element={<TermsPage />} />
             <Route path="/login" element={<Login />} />
@@ -164,6 +168,14 @@ function App() {
               element={
                 <ProtectedRoute>
                   <ExplorePage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/recent"
+              element={
+                <ProtectedRoute>
+                  <RecentlyAddedPage />
                 </ProtectedRoute>
               }
             />
@@ -191,7 +203,14 @@ function App() {
                 </AdminRoute>
               }
             />
-            <Route path="/admin" element={<Navigate to="/import-source" replace />} />
+            <Route
+              path="/admin"
+              element={
+                <AdminRoute>
+                  <AdminDashboardPage />
+                </AdminRoute>
+              }
+            />
             <Route
               path="/room/:code"
               element={

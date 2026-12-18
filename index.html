@@ -15,15 +15,15 @@
     <script>
       (function () {
         try {
-          var mode = localStorage.getItem('movbee_theme_mode_v1') || 'dark';
+          var mode = localStorage.getItem('movbee_theme_mode_v1') || 'system';
           var resolved =
-            mode === 'system'
-              ? window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches
-                ? 'light'
-                : 'dark'
-              : mode === 'light'
-                ? 'light'
-                : 'dark';
+            mode === 'light'
+              ? 'light'
+              : mode === 'dark'
+                ? 'dark'
+                : window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches
+                  ? 'light'
+                  : 'dark';
           document.documentElement.setAttribute('data-theme', resolved);
           var metaScheme = document.querySelector('meta[name="color-scheme"]');
           if (metaScheme) {
@@ -31,17 +31,17 @@
           }
           var metaThemeColor = document.querySelector('meta[name="theme-color"]');
           if (metaThemeColor) {
-            metaThemeColor.setAttribute('content', resolved === 'light' ? '#f4f6fa' : '#090b10');
+            metaThemeColor.setAttribute('content', resolved === 'light' ? '#f7f8fa' : '#0a0b0e');
           }
         } catch (e) {}
       })();
     </script>
     <link rel="manifest" href="/manifest.webmanifest" />
     <title>Movbee — Watch. Share. Connect.</title>
-    <!-- Google Fonts: Inter -->
+    <!-- Google Fonts: Inter & JetBrains Mono -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
     <script src="https://accounts.google.com/gsi/client" async defer></script>
   </head>
   <body>
