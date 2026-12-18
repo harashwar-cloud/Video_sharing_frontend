@@ -11,6 +11,10 @@ import {
   resolveVideoStreamUrl,
 } from '../src/utils/mediaStreamHelpers.ts';
 import { isTeamMemberUser } from '../src/utils/authValidation.ts';
+import {
+  getNextPlaylistVideo,
+  shuffleMediaItems,
+} from '../src/components/media/mediaFormatters.ts';
 
 describe('UI Redesign & Navigation Regression Guards', () => {
   it('resolves /rooms intent safely from query parameters and role', () => {
@@ -77,5 +81,20 @@ describe('UI Redesign & Navigation Regression Guards', () => {
       resolveVideoStreamUrl({ id: 'local1', source: 'local' }, 'https://api.movbee.test/api'),
       null
     );
+  });
+
+  it('cycles featured playlist items and shuffles without mutating input', () => {
+    const list = [{ id: 'v1' }, { id: 'v2' }, { id: 'v3' }];
+    const shuffled = shuffleMediaItems(list);
+    assert.equal(shuffled.length, 3);
+    assert.deepEqual(
+      [...shuffled].map((x) => x.id).sort(),
+      ['v1', 'v2', 'v3']
+    );
+
+    assert.equal(getNextPlaylistVideo(list, 'v1')?.id, 'v2');
+    assert.equal(getNextPlaylistVideo(list, 'v3')?.id, 'v1');
+    assert.equal(getNextPlaylistVideo(list, 'missing')?.id, 'v1');
+    assert.equal(getNextPlaylistVideo([{ id: 'only' }], 'only'), null);
   });
 });

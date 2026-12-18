@@ -31,6 +31,10 @@ import { api, getRole, getToken, setAuthData, type RoomSummary } from '../servic
 import { classifyRoomJoinError, markRoomJustJoined } from '../utils/roomAccess.ts';
 import type { UserProfileResponse } from '../utils/authValidation.ts';
 import { isPlayableMediaItem } from '../utils/mediaStreamHelpers.ts';
+import {
+  getNextPlaylistVideo,
+  shuffleMediaItems,
+} from '../components/media/mediaFormatters';
 
 export const Dashboard: React.FC = () => {
   const navigate = useNavigate();
@@ -42,6 +46,7 @@ export const Dashboard: React.FC = () => {
 
   const [rooms, setRooms] = useState<RoomSummary[]>([]);
   const [videos, setVideos] = useState<MediaVideoItem[]>([]);
+  const [featuredVideoId, setFeaturedVideoId] = useState<string | number | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -60,7 +65,8 @@ export const Dashboard: React.FC = () => {
         api.getRooms(),
       ]);
       if (videosRes.status === 'fulfilled') {
-        setVideos(Array.isArray(videosRes.value) ? videosRes.value : []);
+        const fetched = Array.isArray(videosRes.value) ? videosRes.value : [];
+        setVideos(searchQuery.trim() ? fetched : shuffleMediaItems(fetched));
       }
       if (roomsRes.status === 'fulfilled') {
         setRooms(Array.isArray(roomsRes.value) ? roomsRes.value.filter((r) => r.active) : []);
@@ -119,10 +125,24 @@ export const Dashboard: React.FC = () => {
   const featuredVideo = useMemo(() => {
     if (playableVideos.length === 0) return null;
     const streamable = playableVideos.find((v) => (v.source || '').toLowerCase() !== 'local');
-    return streamable || playableVideos[0];
-  }, [playableVideos]);
+    const defaultVideo = streamable || playableVideos[0];
+    return playableVideos.find((v) => String(v.id) === String(featuredVideoId)) || defaultVideo;
+  }, [featuredVideoId, playableVideos]);
 
   const recentlyAddedVideos = useMemo(() => playableVideos.slice(0, 10), [playableVideos]);
+
+  useEffect(() => {
+    if (featuredVideoId !== null && !playableVideos.some((v) => String(v.id) === String(featuredVideoId))) {
+      setFeaturedVideoId(null);
+    }
+  }, [featuredVideoId, playableVideos]);
+
+  const handlePreviewComplete = useCallback(() => {
+    const next = getNextPlaylistVideo(recentlyAddedVideos, featuredVideo?.id);
+    if (next) {
+      setFeaturedVideoId(next.id);
+    }
+  }, [featuredVideo?.id, recentlyAddedVideos]);
 
   const videoLookup = useMemo(() => {
     const map = new Map<string, MediaVideoItem>();
@@ -251,77 +271,52 @@ export const Dashboard: React.FC = () => {
           </AlertBanner>
         )}
 
-        {/* Spotlight + Library Overview Bento */}
+        {/* Featured Movie Showcase + Library Overview Strip */}
         {loading ? (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-            <SkeletonBlock className="lg:col-span-8 h-64 rounded-2xl" />
-            <SkeletonBlock className="lg:col-span-4 h-64 rounded-2xl" />
-          </div>
+          <SkeletonBlock className="h-[380px] sm:h-[460px] w-full rounded-2xl" />
         ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-            <div className="lg:col-span-8">
-              <FeaturedVideoCard
-                video={featuredVideo}
-                isAdmin={isAdmin}
-                onPlay={handlePlayVideo}
-                onWatchTogether={(video) => {
-                  setWatchTogetherVideo(video);
-                  setWatchTogetherOpen(true);
-                }}
-                onPrimaryFallbackAction={() =>
-                  navigate(isAdmin ? '/rooms?tab=create' : '/rooms?tab=join')
-                }
-                onSecondaryFallbackAction={() =>
-                  navigate(isAdmin ? '/import-source' : '/rooms')
-                }
-              />
-            </div>
+          <div className="space-y-4">
+            <FeaturedVideoCard
+              video={featuredVideo}
+              playlist={recentlyAddedVideos}
+              isAdmin={isAdmin}
+              onSelectVideo={(video) => setFeaturedVideoId(video.id)}
+              onPreviewComplete={handlePreviewComplete}
+              onPlay={handlePlayVideo}
+              onWatchTogether={(video) => {
+                setWatchTogetherVideo(video);
+                setWatchTogetherOpen(true);
+              }}
+              onPrimaryFallbackAction={() =>
+                navigate(isAdmin ? '/rooms?tab=create' : '/rooms?tab=join')
+              }
+              onSecondaryFallbackAction={() =>
+                navigate(isAdmin ? '/import-source' : '/rooms')
+              }
+            />
 
-            {/* Library Overview Summary */}
-            <aside className="lg:col-span-4 rounded-2xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-5 flex flex-col justify-between gap-4">
-              <div>
-                <h2 className="text-sm font-semibold text-[var(--mb-text-primary)]">Library Overview</h2>
-                <p className="text-xs text-[var(--mb-text-muted)] mt-0.5">
-                  Available sources in your workspace
-                </p>
-              </div>
-
-              <dl className="space-y-2.5 text-sm">
-                <div className="flex items-center justify-between py-1.5 border-b border-[var(--mb-border-subtle)]">
-                  <dt className="text-xs text-[var(--mb-text-muted)]">Active Watch Rooms</dt>
-                  <dd className="font-mono font-semibold text-[var(--mb-text-primary)] tabular-nums">
-                    {rooms.length}
-                  </dd>
+            {/* Compact Library Summary Row */}
+            <section
+              aria-label="Library overview"
+              className="grid grid-cols-2 lg:grid-cols-4 gap-3"
+            >
+              {[
+                { label: 'Active Watch Rooms', value: rooms.length },
+                { label: 'Uploaded Videos', value: sourceCounts.uploaded },
+                { label: 'Google Drive Items', value: sourceCounts.drive },
+                { label: 'Local Reference Files', value: sourceCounts.local },
+              ].map((stat) => (
+                <div
+                  key={stat.label}
+                  className="rounded-xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] px-4 py-3 flex items-center justify-between gap-2"
+                >
+                  <span className="text-xs text-[var(--mb-text-muted)] truncate">{stat.label}</span>
+                  <span className="text-sm font-mono font-semibold text-[var(--mb-text-primary)] tabular-nums shrink-0">
+                    {stat.value}
+                  </span>
                 </div>
-                <div className="flex items-center justify-between py-1.5 border-b border-[var(--mb-border-subtle)]">
-                  <dt className="text-xs text-[var(--mb-text-muted)]">Uploaded Videos</dt>
-                  <dd className="font-mono font-semibold text-[var(--mb-text-primary)] tabular-nums">
-                    {sourceCounts.uploaded}
-                  </dd>
-                </div>
-                <div className="flex items-center justify-between py-1.5 border-b border-[var(--mb-border-subtle)]">
-                  <dt className="text-xs text-[var(--mb-text-muted)]">Google Drive Items</dt>
-                  <dd className="font-mono font-semibold text-[var(--mb-text-primary)] tabular-nums">
-                    {sourceCounts.drive}
-                  </dd>
-                </div>
-                <div className="flex items-center justify-between py-1.5">
-                  <dt className="text-xs text-[var(--mb-text-muted)]">Local Reference Files</dt>
-                  <dd className="font-mono font-semibold text-[var(--mb-text-primary)] tabular-nums">
-                    {sourceCounts.local}
-                  </dd>
-                </div>
-              </dl>
-
-              <Button
-                variant="secondary"
-                size="sm"
-                fullWidth
-                onClick={() => navigate('/explore')}
-              >
-                Browse All Media
-              </Button>
-            </aside>
+              ))}
+            </section>
           </div>
         )}
 

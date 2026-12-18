@@ -64,3 +64,27 @@ export const getVideoSubtitleLine = (video: Pick<MediaVideoItem, 'resolution' | 
   if (date) parts.push(date);
   return parts.join(' • ');
 };
+
+/**
+ * Return a shallow copy of media items shuffled with Fisher-Yates.
+ */
+export function shuffleMediaItems<T>(items: readonly T[]): T[] {
+  const shuffled = [...items];
+  for (let index = shuffled.length - 1; index > 0; index -= 1) {
+    const swapIndex = Math.floor(Math.random() * (index + 1));
+    [shuffled[index], shuffled[swapIndex]] = [shuffled[swapIndex], shuffled[index]];
+  }
+  return shuffled;
+}
+
+/**
+ * Return the next item in a featured playlist when preview playback advances.
+ */
+export function getNextPlaylistVideo<T extends { id: string | number }>(
+  playlist: readonly T[],
+  currentId?: string | number | null
+): T | null {
+  if (playlist.length < 2) return null;
+  const currentIndex = playlist.findIndex((item) => String(item.id) === String(currentId ?? ''));
+  return playlist[(currentIndex + 1) % playlist.length] || null;
+}

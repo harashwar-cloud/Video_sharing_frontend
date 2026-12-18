@@ -126,11 +126,15 @@ html[data-theme='dark'] {
 /* Cinema viewport & remote browser surface remain cinema-dark in both page themes */
 .mb-media-stage {
   color-scheme: dark;
+  --mb-bg-surface: #14171e;
+  --mb-bg-elevated: #1c2029;
+  --mb-bg-muted: #181b23;
   --mb-text-primary: #f4f5f7;
   --mb-text-secondary: #c4c9d4;
   --mb-text-muted: #8a93a5;
   --mb-border-subtle: rgba(255, 255, 255, 0.10);
   --mb-border-default: rgba(255, 255, 255, 0.16);
+  --mb-border-strong: rgba(255, 255, 255, 0.24);
 }
 
 html[data-theme='light'] .mb-media-stage .text-white {

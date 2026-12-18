@@ -2,7 +2,6 @@ import { Suspense, lazy, useEffect, useState } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate, useLocation, Link } from 'react-router-dom';
 import { MotionConfig } from 'framer-motion';
 import { ShieldAlert } from 'lucide-react';
-import { LandingPage } from './views/LandingPage';
 import { MediaPlaybackProvider } from './context/MediaPlaybackContext';
 import { ThemeModeProvider } from './context/ThemeContext';
 import { api, getToken, setAuthData } from './services/api';
@@ -19,6 +18,7 @@ function lazyNamed<TModule extends Record<string, React.ComponentType<any>>>(
   });
 }
 
+const LandingPage = lazyNamed(() => import('./views/LandingPage'), 'LandingPage');
 const AboutPage = lazyNamed(() => import('./views/AboutPage'), 'AboutPage');
 const ContactPage = lazyNamed(() => import('./views/ContactPage'), 'ContactPage');
 const SupportPage = lazyNamed(() => import('./views/SupportPage'), 'SupportPage');
@@ -143,8 +143,9 @@ function App() {
           <ScrollToTop />
           <Suspense fallback={<RouteFallback />}>
             <Routes>
-            {/* Public Routes */}
-            <Route path="/" element={<LandingPage />} />
+            {/* Root opens Home workspace (redirects to Login when signed out) */}
+            <Route path="/" element={<Navigate to="/dashboard" replace />} />
+            <Route path="/welcome" element={<LandingPage />} />
             <Route path="/about" element={<AboutPage />} />
             <Route path="/contact" element={<ContactPage />} />
             <Route path="/support" element={<SupportPage />} />
@@ -221,7 +222,7 @@ function App() {
             />
 
             {/* Fallback Route */}
-            <Route path="*" element={<Navigate to="/" replace />} />
+            <Route path="*" element={<Navigate to="/dashboard" replace />} />
             </Routes>
           </Suspense>
         </Router>
