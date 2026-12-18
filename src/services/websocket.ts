@@ -224,6 +224,7 @@ export class RoomSocketClient {
       fileId?: string;
       quality?: string;
       reason?: string;
+      duration?: number;
     }
   ) {
     if (this.client?.connected) {

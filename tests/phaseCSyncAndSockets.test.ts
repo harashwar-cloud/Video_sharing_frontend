@@ -7,6 +7,7 @@ import {
   estimateCalibratedTargetTime,
   shouldAcceptSyncSequence,
   shouldPreserveSelectedLocalVideo,
+  resolveAuthoritativeDuration,
 } from '../src/utils/playbackSyncHelpers.ts';
 
 test('estimateCalibratedTargetTime cancels client-server clock skew accurately', () => {
@@ -57,6 +58,12 @@ test('shouldAcceptSyncSequence and shouldPreserveSelectedLocalVideo prevent regr
   assert.equal(shouldPreserveSelectedLocalVideo('vid-99', 'vid-100', true), false);
   assert.equal(shouldPreserveSelectedLocalVideo('vid-99', 'vid-99', false), false);
   assert.equal(shouldPreserveSelectedLocalVideo(null, 'vid-99', true), false);
+});
+
+test('authoritative duration wins over local metadata and rejects invalid values', () => {
+  assert.equal(resolveAuthoritativeDuration(120, 119.7), 120);
+  assert.equal(resolveAuthoritativeDuration(0, 119.7), 119.7);
+  assert.equal(resolveAuthoritativeDuration(Number.NaN, 0), 0);
 });
 
 test('BrowserAudioSocketClient ignores stale socket lifecycle callbacks and sends clientId', () => {

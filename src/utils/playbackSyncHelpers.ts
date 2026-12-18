@@ -7,6 +7,16 @@ export interface CalibratedTargetInput {
   nowMs?: number;
 }
 
+/** Prefer the room/server duration so clients never use different local metadata. */
+export function resolveAuthoritativeDuration(
+  remoteDuration: number | undefined,
+  localDuration: number | undefined,
+): number {
+  if (Number.isFinite(remoteDuration) && Number(remoteDuration) > 0) return Number(remoteDuration);
+  if (Number.isFinite(localDuration) && Number(localDuration) > 0) return Number(localDuration);
+  return 0;
+}
+
 /**
  * Compute server-clock-calibrated expected playback position and propagation latency.
  * Positive clockOffsetMs means server epoch is ahead of local Date.now().

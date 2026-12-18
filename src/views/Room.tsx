@@ -178,11 +178,13 @@ export const Room: React.FC = () => {
       | 'ERROR'
       | 'CHANGE_VIDEO'
       | 'SYNC_STATE'
+      | 'TIME_HEARTBEAT'
       | 'VIDEO_SELECTED'
       | 'VIDEO_ENDED';
     playing: boolean;
     currentTime: number;
     playbackRate?: number;
+    duration?: number;
     updatedAt: number;
     syncSeq?: number;
     controllerUsername?: string;
@@ -645,6 +647,7 @@ export const Room: React.FC = () => {
         applyRoomSnapshot(membersResult.value);
       }
       const pbState = (joinedRoom as any)?.playbackState;
+      const roomDuration = Number((joinedRoom as any)?.currentVideo?.duration || 0);
       if (pbState && typeof pbState.currentTime === 'number') {
         if (typeof pbState.serverTimestamp === 'number' && pbState.serverTimestamp > 0) {
           setClockOffsetMs(Math.round(pbState.serverTimestamp - Date.now()));
@@ -659,6 +662,7 @@ export const Room: React.FC = () => {
           action: pbState.action || (pbState.playing ? 'PLAY' : 'PAUSE'),
           playing: Boolean(pbState.playing),
           currentTime: Number(pbState.currentTime || 0),
+          duration: roomDuration > 0 ? roomDuration : undefined,
           playbackRate: Number(pbState.playbackRate || 1),
           updatedAt: Number.isFinite(parsedUpdatedAt) ? parsedUpdatedAt : Date.now(),
           syncSeq: typeof pbState.syncSeq === 'number' ? pbState.syncSeq : 0,
@@ -674,6 +678,7 @@ export const Room: React.FC = () => {
             action: stats.playbackStatus === 'PLAYING' ? 'PLAY' : 'PAUSE',
             playing: stats.playbackStatus === 'PLAYING',
             currentTime: 0.0,
+            duration: roomDuration > 0 ? roomDuration : undefined,
             playbackRate: 1,
             updatedAt: Date.now(),
             syncSeq: 0,
@@ -785,15 +790,13 @@ export const Room: React.FC = () => {
           }
           return;
         }
-        if (msg.action === 'TIME_HEARTBEAT') {
-          return;
-        }
         if (msg.action === 'CHANGE_VIDEO' || msg.action === 'VIDEO_SELECTED') {
           api.getRoomDetails(roomCode).then(setRoom).catch(() => {});
           setSyncState({
             action: msg.action,
             playing: false,
             currentTime: Number(msg.currentTime || 0),
+            duration: Number(msg.duration || 0) || undefined,
             playbackRate: Number(msg.playbackRate || 1),
             updatedAt: Number(msg.serverTimestamp || Date.now()),
             syncSeq: typeof msg.syncSeq === 'number' ? msg.syncSeq : undefined,
@@ -848,6 +851,10 @@ export const Room: React.FC = () => {
             action: msg.action === 'PLAYBACK_ERROR' ? 'ERROR' : msg.action,
             playing,
             currentTime: typeof msg.currentTime === 'number' ? msg.currentTime : (prev?.currentTime ?? 0),
+            duration:
+              typeof msg.duration === 'number' && msg.duration > 0
+                ? msg.duration
+                : prev?.duration,
             playbackRate:
               typeof msg.playbackRate === 'number' ? msg.playbackRate : (prev?.playbackRate ?? 1),
             updatedAt: Number(msg.serverTimestamp || Date.now()),
@@ -1097,7 +1104,7 @@ export const Room: React.FC = () => {
       | 'VIDEO_ENDED'
       | 'QUALITY_CHANGED',
     time: number,
-    extra?: { playbackRate?: number; playing?: boolean; quality?: string; reason?: string }
+    extra?: { playbackRate?: number; playing?: boolean; quality?: string; reason?: string; duration?: number }
   ) => {
     if (!hasRoomFullAccess && action !== 'BUFFERING' && action !== 'QUALITY_CHANGED') {
       return;

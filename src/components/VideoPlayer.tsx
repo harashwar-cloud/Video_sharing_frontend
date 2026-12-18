@@ -21,7 +21,10 @@ import {
   type DrivePlaybackQuality,
   type PlaybackTelemetrySnapshot,
 } from '../utils/googleDriveHelpers';
-import { estimateCalibratedTargetTime } from '../utils/playbackSyncHelpers';
+import {
+  estimateCalibratedTargetTime,
+  resolveAuthoritativeDuration,
+} from '../utils/playbackSyncHelpers';
 
 /**
  * videoSource controls all loading/buffering overlay behavior:
@@ -72,7 +75,7 @@ interface VideoPlayerProps {
   onPlaybackChange?: (
     action: 'PLAY' | 'PAUSE' | 'SEEK' | 'BUFFERING' | 'TIME_HEARTBEAT' | 'ERROR' | 'VIDEO_ENDED',
     time: number,
-    extra?: { playbackRate?: number; playing?: boolean }
+    extra?: { playbackRate?: number; playing?: boolean; duration?: number }
   ) => void;
   onDurationLoaded?: (duration: number) => void;
   /** Called once the video has buffered enough to play without stalling */
@@ -91,10 +94,13 @@ interface VideoPlayerProps {
       | 'ERROR'
       | 'CHANGE_VIDEO'
       | 'SYNC_STATE'
+      | 'TIME_HEARTBEAT'
       | 'VIDEO_SELECTED'
       | 'VIDEO_ENDED';
     playing: boolean;
     currentTime: number;
+    /** Duration reported by the authoritative room timeline, when available. */
+    duration?: number;
     playbackRate?: number;
     updatedAt: number;
     syncSeq?: number;
@@ -145,6 +151,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const [isDraggingScrubber, setIsDraggingScrubber] = useState(false);
 
   const inactivityTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
   const [audioTracks, setAudioTracks] = useState<AudioTrackInfo[]>([]);
@@ -461,6 +468,10 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       if (!video) return;
       const action = state.action;
 
+      if (Number.isFinite(state.duration) && Number(state.duration) > 0) {
+        setDuration(Number(state.duration));
+      }
+
       if (action === 'BUFFERING') {
         if (!isLocal) {
           setHostBuffering(true);
@@ -589,6 +600,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       onPlaybackChange?.('TIME_HEARTBEAT', video.currentTime, {
         playbackRate: video.playbackRate || 1,
         playing: !video.paused,
+        duration: Number.isFinite(video.duration) ? video.duration : undefined,
       });
     }, 4000);
     return () => clearInterval(interval);
@@ -621,6 +633,12 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     }, 1500);
     return () => clearInterval(interval);
   }, [syncState, isAdmin]);
+
+  useEffect(() => {
+    return () => {
+      if (clickTimerRef.current) clearTimeout(clickTimerRef.current);
+    };
+  }, []);
 
   const handleSyncClick = () => {
     const video = videoRef.current;
@@ -835,8 +853,10 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const handleDurationChange = () => {
     if (!videoRef.current) return;
     const dur = videoRef.current.duration;
-    setDuration(dur);
-    onDurationLoaded?.(dur);
+    const authoritative = syncStateRef.current?.duration;
+    const nextDuration = resolveAuthoritativeDuration(authoritative, dur);
+    setDuration(nextDuration);
+    onDurationLoaded?.(nextDuration);
   };
 
   const handleSeeking = () => {
@@ -925,6 +945,14 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     else videoRef.current.pause();
   }, [isAdmin, isPlayDisabled]);
 
+  const handleVideoClick = useCallback(() => {
+    if (clickTimerRef.current) clearTimeout(clickTimerRef.current);
+    clickTimerRef.current = setTimeout(() => {
+      clickTimerRef.current = null;
+      togglePlay();
+    }, 220);
+  }, [togglePlay]);
+
   const handleVolumeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const val = parseFloat(e.target.value);
     setVolume(val);
@@ -968,6 +996,14 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       else videoRef.current.requestFullscreen();
     }
   }, []);
+
+  const handleVideoDoubleClick = useCallback(() => {
+    if (clickTimerRef.current) {
+      clearTimeout(clickTimerRef.current);
+      clickTimerRef.current = null;
+    }
+    toggleFullScreen();
+  }, [toggleFullScreen]);
 
   // Keyboard shortcuts when container is focused or in fullscreen (ignore when typing in inputs)
   useEffect(() => {
@@ -1073,7 +1109,8 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
           src={videoUrl}
           crossOrigin={crossOrigin}
           className={`w-full h-full object-contain ${!isAdmin ? 'pointer-events-none' : ''}`}
-          onClick={togglePlay}
+          onClick={handleVideoClick}
+          onDoubleClick={handleVideoDoubleClick}
           onLoadedMetadata={handleLoadedMetadata}
           onPlay={handlePlay}
           onPause={handlePause}
