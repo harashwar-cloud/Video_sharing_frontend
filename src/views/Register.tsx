@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate, Link, useLocation, useSearchParams } from 'react-router-dom';
 import { ArrowRight, Check, Key, Mail, ShieldCheck, User, Users } from 'lucide-react';
 import { SelectableCard } from '@astryxdesign/core/SelectableCard';
@@ -42,7 +42,21 @@ export const Register: React.FC = () => {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [loading, setLoading] = useState(false);
+  const [serverWaking, setServerWaking] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    void api.checkServerHealth(45000);
+  }, []);
+
+  useEffect(() => {
+    if (!loading) {
+      setServerWaking(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setServerWaking(true), 4000);
+    return () => window.clearTimeout(timer);
+  }, [loading]);
 
   const [linkChallenge, setLinkChallenge] = useState<GoogleAccountLinkChallenge | null>(null);
   const [linkPassword, setLinkPassword] = useState('');
@@ -338,7 +352,11 @@ export const Register: React.FC = () => {
                   />
 
                   <Button type="submit" variant="brand" fullWidth loading={loading}>
-                    {loading ? 'Creating Account...' : 'Create Account'}
+                    {loading
+                      ? serverWaking
+                        ? 'Waking Movbee server...'
+                        : 'Creating Account...'
+                      : 'Create Account'}
                     {!loading && <ArrowRight className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />}
                   </Button>
                 </form>

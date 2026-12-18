@@ -23,7 +23,7 @@ import type {
 
 const API_ORIGIN = normalizeMediaApiOrigin(import.meta.env?.VITE_API_URL);
 const API_BASE_URL = `${API_ORIGIN}/api`;
-const DEFAULT_REQUEST_TIMEOUT_MS = 12000;
+const DEFAULT_REQUEST_TIMEOUT_MS = 45000;
 const UPLOAD_REQUEST_TIMEOUT_MS = 120000;
 
 export interface RoomCreatorSummary {
@@ -285,7 +285,7 @@ const request = async (endpoint: string, options: RequestInit = {}) => {
 
 export const api = {
   checkServerHealth: async (
-    timeoutMs = 5000
+    timeoutMs = 35000
   ): Promise<{ ok: boolean; status: number; message?: string }> => {
     try {
       const res = await fetchWithTimeout(

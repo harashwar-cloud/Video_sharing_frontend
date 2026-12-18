@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate, Link, useLocation, useSearchParams } from 'react-router-dom';
 import { ArrowRight, ChevronDown, HelpCircle, Key, User } from 'lucide-react';
 import { api, ApiError, setAuthData } from '../services/api';
@@ -32,9 +32,23 @@ export const Login: React.FC = () => {
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
+  const [serverWaking, setServerWaking] = useState(false);
   const [error, setError] = useState('');
   const [pendingVerifyEmail, setPendingVerifyEmail] = useState<string | null>(null);
   const [showRecoveryHelp, setShowRecoveryHelp] = useState(false);
+
+  useEffect(() => {
+    void api.checkServerHealth(45000);
+  }, []);
+
+  useEffect(() => {
+    if (!loading) {
+      setServerWaking(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setServerWaking(true), 4000);
+    return () => window.clearTimeout(timer);
+  }, [loading]);
 
   const [linkChallenge, setLinkChallenge] = useState<GoogleAccountLinkChallenge | null>(null);
   const [linkPassword, setLinkPassword] = useState('');
@@ -279,7 +293,11 @@ export const Login: React.FC = () => {
                   </div>
 
                   <Button type="submit" variant="brand" fullWidth loading={loading}>
-                    {loading ? 'Signing in...' : 'Sign In'}
+                    {loading
+                      ? serverWaking
+                        ? 'Waking Movbee server...'
+                        : 'Signing in...'
+                      : 'Sign In'}
                     {!loading && <ArrowRight className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />}
                   </Button>
                 </form>
