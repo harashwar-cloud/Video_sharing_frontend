@@ -48,6 +48,8 @@ export interface RoomSummary {
   generatedPassword?: string;
 }
 
+export type AuthRecoveryAction = 'SIGN_IN' | 'VERIFY_EMAIL' | 'GOOGLE_SIGN_IN' | 'CONTACT_SUPPORT';
+
 export class ApiError extends Error {
   status: number;
   requiresPassword?: boolean;
@@ -55,13 +57,23 @@ export class ApiError extends Error {
   email?: string;
   retryAfter?: number;
   detail?: string;
+  code?: string;
+  action?: AuthRecoveryAction | string;
+  authProvider?: string;
 
   constructor(
     message: string,
     status: number,
     requiresPassword?: boolean,
     detail?: string,
-    extra?: { requiresVerification?: boolean; email?: string; retryAfter?: number }
+    extra?: {
+      requiresVerification?: boolean;
+      email?: string;
+      retryAfter?: number;
+      code?: string;
+      action?: AuthRecoveryAction | string;
+      authProvider?: string;
+    }
   ) {
     super(message);
     this.name = 'ApiError';
@@ -71,6 +83,9 @@ export class ApiError extends Error {
     this.requiresVerification = extra?.requiresVerification;
     this.email = extra?.email;
     this.retryAfter = extra?.retryAfter;
+    this.code = extra?.code;
+    this.action = extra?.action;
+    this.authProvider = extra?.authProvider;
   }
 }
 
@@ -203,6 +218,9 @@ const request = async (endpoint: string, options: RequestInit = {}) => {
     let email: string | undefined;
     let retryAfter: number | undefined;
     let detail: string | undefined;
+    let code: string | undefined;
+    let action: string | undefined;
+    let authProvider: string | undefined;
 
     const rawText = await response.text().catch(() => '');
     const trimmedText = rawText.trim();
@@ -219,6 +237,9 @@ const request = async (endpoint: string, options: RequestInit = {}) => {
           email = typeof err.email === 'string' ? err.email : undefined;
           retryAfter = typeof err.retryAfter === 'number' ? err.retryAfter : undefined;
           detail = typeof err.detail === 'string' ? err.detail : undefined;
+          code = typeof err.code === 'string' ? err.code : undefined;
+          action = typeof err.action === 'string' ? err.action : undefined;
+          authProvider = typeof err.authProvider === 'string' ? err.authProvider : undefined;
         }
       } catch {
         // Avoid displaying raw HTML proxy/server error documents in UI alerts
@@ -272,6 +293,9 @@ const request = async (endpoint: string, options: RequestInit = {}) => {
       requiresVerification,
       email,
       retryAfter,
+      code,
+      action,
+      authProvider,
     });
   }
 

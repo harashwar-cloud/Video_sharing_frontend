@@ -9,6 +9,7 @@ import {
   isGoogleLinkChallenge,
   isValidGoogleClientIdFormat,
   normalizeEmailInput,
+  resolveRegistrationErrorRecovery,
   sanitizePinInput,
   validateEmailInput,
   validateAccountTypeInput,
@@ -177,3 +178,68 @@ test('account type validation and verify route preserve accountType safely', () 
     '/verify-email?email=viewer%40example.com&redirect=%2Froom%2FAB12CD'
   );
 });
+
+test('resolveRegistrationErrorRecovery routes existing verified, unverified, and Google accounts cleanly', () => {
+  assert.deepEqual(
+    resolveRegistrationErrorRecovery(
+      {
+        code: 'EMAIL_ALREADY_REGISTERED',
+        action: 'SIGN_IN',
+        email: 'User@Example.com',
+        message: 'An account with this email is already registered. Please sign in.',
+      },
+      'fallback@example.com'
+    ),
+    {
+      kind: 'redirect_login',
+      email: 'user@example.com',
+      message: 'An account with this email is already registered. Please sign in.',
+    }
+  );
+
+  assert.deepEqual(
+    resolveRegistrationErrorRecovery(
+      {
+        code: 'EMAIL_PENDING_VERIFICATION',
+        action: 'VERIFY_EMAIL',
+        requiresVerification: true,
+        email: 'Pending@Example.com',
+        retryAfter: 45,
+        message: 'Verify your email PIN.',
+      },
+      'pending@example.com'
+    ),
+    {
+      kind: 'verify_email',
+      email: 'pending@example.com',
+      message: 'Verify your email PIN.',
+      retryAfter: 45,
+    }
+  );
+
+  assert.deepEqual(
+    resolveRegistrationErrorRecovery(
+      {
+        code: 'EMAIL_EXISTS_GOOGLE',
+        action: 'GOOGLE_SIGN_IN',
+        email: 'google@gmail.com',
+        message: 'Continue with Google to sign in.',
+      },
+      'google@gmail.com'
+    ),
+    {
+      kind: 'prompt_google',
+      email: 'google@gmail.com',
+      message: 'Continue with Google to sign in.',
+    }
+  );
+
+  assert.deepEqual(
+    resolveRegistrationErrorRecovery({ message: 'Username is already taken!' }, 'x@example.com'),
+    {
+      kind: 'error',
+      message: 'Username is already taken!',
+    }
+  );
+});
+

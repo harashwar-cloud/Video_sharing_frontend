@@ -3,7 +3,7 @@ import { useNavigate, Link, useLocation, useSearchParams } from 'react-router-do
 import { ArrowRight, Check, Key, Mail, ShieldCheck, User, Users } from 'lucide-react';
 import { SelectableCard } from '@astryxdesign/core/SelectableCard';
 import { SelectableCardGroup } from '@astryxdesign/core/SelectableCardGroup';
-import { api, setAuthData } from '../services/api';
+import { api, ApiError, setAuthData } from '../services/api';
 import { usePageMetadata } from '../hooks/usePageMetadata';
 import { sanitizeRedirectPath } from '../utils/roomAccess.ts';
 import { GoogleSignInButton } from '../components/GoogleSignInButton';
@@ -13,6 +13,7 @@ import {
   isAdminRole,
   isGoogleLinkChallenge,
   normalizeEmailInput,
+  resolveRegistrationErrorRecovery,
   validateRegistrationInput,
   type AccountTypeOption,
   type AuthTokenResponse,
@@ -44,6 +45,9 @@ export const Register: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [serverWaking, setServerWaking] = useState(false);
   const [error, setError] = useState('');
+  const [pendingVerifyEmail, setPendingVerifyEmail] = useState<string | null>(null);
+  const [verifyCooldown, setVerifyCooldown] = useState<number>(0);
+  const [googlePromptEmail, setGooglePromptEmail] = useState<string | null>(null);
 
   useEffect(() => {
     void api.checkServerHealth(45000);
@@ -87,6 +91,9 @@ export const Register: React.FC = () => {
 
     setLoading(true);
     setError('');
+    setPendingVerifyEmail(null);
+    setVerifyCooldown(0);
+    setGooglePromptEmail(null);
 
     try {
       const normalizedEmail = normalizeEmailInput(email);
@@ -108,7 +115,33 @@ export const Register: React.FC = () => {
         },
       });
     } catch (err: any) {
-      setError(err?.message || 'Could not create your account. Please check your details.');
+      const recovery = resolveRegistrationErrorRecovery(
+        err instanceof ApiError ? err : { message: err?.message },
+        normalizeEmailInput(email)
+      );
+      if (recovery.kind === 'redirect_login') {
+        navigate(`/login${authRedirectQuery}`, {
+          replace: true,
+          state: {
+            from: redirectTarget,
+            prefillIdentifier: recovery.email,
+            notice: recovery.message,
+          },
+        });
+        return;
+      }
+      if (recovery.kind === 'verify_email') {
+        setPendingVerifyEmail(recovery.email);
+        setVerifyCooldown(recovery.retryAfter || 0);
+        setError(recovery.message);
+        return;
+      }
+      if (recovery.kind === 'prompt_google') {
+        setGooglePromptEmail(recovery.email);
+        setError(recovery.message);
+        return;
+      }
+      setError(recovery.message);
     } finally {
       setLoading(false);
     }
@@ -127,6 +160,9 @@ export const Register: React.FC = () => {
   const handleGoogleCredential = async (credential: string) => {
     setLoading(true);
     setError('');
+    setPendingVerifyEmail(null);
+    setVerifyCooldown(0);
+    setGooglePromptEmail(null);
     try {
       const res = await api.googleAuth(credential, { accountType });
       if (isGoogleLinkChallenge(res)) {
@@ -136,6 +172,10 @@ export const Register: React.FC = () => {
       }
       finishGoogleAuth(res);
     } catch (err: any) {
+      if (err instanceof ApiError && err.requiresVerification) {
+        setPendingVerifyEmail(err.email || normalizeEmailInput(email));
+        setVerifyCooldown(err.retryAfter || 0);
+      }
       setError(err?.message || 'Google Sign-In failed. Please try again.');
     } finally {
       setLoading(false);
@@ -192,7 +232,55 @@ export const Register: React.FC = () => {
           </div>
 
           <div className="rounded-xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-6 space-y-5">
-            {error && <AlertBanner tone="error" message={error} onDismiss={() => setError('')} />}
+            {error && (
+              <AlertBanner
+                tone={googlePromptEmail !== null ? 'info' : 'error'}
+                message={error}
+                onDismiss={() => {
+                  setError('');
+                  setPendingVerifyEmail(null);
+                  setGooglePromptEmail(null);
+                }}
+                action={
+                  pendingVerifyEmail !== null ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        navigate(buildVerifyEmailRoute(pendingVerifyEmail, redirectTarget, accountType), {
+                          state: {
+                            email: pendingVerifyEmail,
+                            from: redirectTarget,
+                            accountType,
+                            cooldownSeconds: verifyCooldown,
+                            infoNotice:
+                              'Enter your 6-digit verification PIN or click Resend code below.',
+                          },
+                        })
+                      }
+                      className="text-xs font-semibold text-[var(--mb-accent-control)] underline underline-offset-4 whitespace-nowrap"
+                    >
+                      Verify Email / Resend PIN
+                    </button>
+                  ) : googlePromptEmail !== null ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        navigate(`/login${authRedirectQuery}`, {
+                          state: {
+                            from: redirectTarget,
+                            prefillIdentifier: googlePromptEmail,
+                            notice: error,
+                          },
+                        })
+                      }
+                      className="text-xs font-semibold text-[var(--mb-accent-control)] underline underline-offset-4 whitespace-nowrap"
+                    >
+                      Go to Sign In
+                    </button>
+                  ) : undefined
+                }
+              />
+            )}
 
             {linkChallenge ? (
               <form onSubmit={handleCompleteLink} className="space-y-4">

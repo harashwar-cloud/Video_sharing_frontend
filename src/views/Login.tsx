@@ -17,8 +17,13 @@ export const Login: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams] = useSearchParams();
-  const rawRedirect =
-    searchParams.get('redirect') || (location.state as { from?: string } | null)?.from;
+  const locationState =
+    (location.state as {
+      from?: string;
+      prefillIdentifier?: string;
+      notice?: string;
+    } | null) || null;
+  const rawRedirect = searchParams.get('redirect') || locationState?.from;
   const redirectTarget = sanitizeRedirectPath(rawRedirect, '/dashboard');
   const hasExplicitRedirect = Boolean(rawRedirect && redirectTarget !== '/dashboard');
   const authRedirectQuery =
@@ -29,13 +34,23 @@ export const Login: React.FC = () => {
     description: 'Sign in to Movbee with your email or username, or continue with Google.',
   });
 
-  const [identifier, setIdentifier] = useState('');
+  const [identifier, setIdentifier] = useState(locationState?.prefillIdentifier || '');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [serverWaking, setServerWaking] = useState(false);
   const [error, setError] = useState('');
+  const [infoNotice, setInfoNotice] = useState(locationState?.notice || '');
   const [pendingVerifyEmail, setPendingVerifyEmail] = useState<string | null>(null);
   const [showRecoveryHelp, setShowRecoveryHelp] = useState(false);
+
+  useEffect(() => {
+    if (locationState?.prefillIdentifier) {
+      setIdentifier(locationState.prefillIdentifier);
+    }
+    if (locationState?.notice) {
+      setInfoNotice(locationState.notice);
+    }
+  }, [locationState?.prefillIdentifier, locationState?.notice]);
 
   useEffect(() => {
     void api.checkServerHealth(45000);
@@ -77,6 +92,7 @@ export const Login: React.FC = () => {
 
     setLoading(true);
     setError('');
+    setInfoNotice('');
     setPendingVerifyEmail(null);
 
     try {
@@ -101,6 +117,7 @@ export const Login: React.FC = () => {
   const handleGoogleCredential = async (credential: string) => {
     setLoading(true);
     setError('');
+    setInfoNotice('');
     setPendingVerifyEmail(null);
     try {
       const res = await api.googleAuth(credential);
@@ -111,6 +128,11 @@ export const Login: React.FC = () => {
       }
       completeAuthenticatedLogin(res);
     } catch (err: any) {
+      if (err instanceof ApiError && err.requiresVerification) {
+        setPendingVerifyEmail(
+          err.email || (identifier.includes('@') ? identifier.trim().toLowerCase() : '')
+        );
+      }
       setError(err?.message || 'Google Sign-In failed. Please try again.');
     } finally {
       setLoading(false);
@@ -165,6 +187,13 @@ export const Login: React.FC = () => {
           </div>
 
           <div className="rounded-xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-6 space-y-5">
+            {infoNotice && !error && (
+              <AlertBanner
+                tone="info"
+                message={infoNotice}
+                onDismiss={() => setInfoNotice('')}
+              />
+            )}
             {error && (
               <AlertBanner
                 tone="error"

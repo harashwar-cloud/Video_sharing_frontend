@@ -287,6 +287,55 @@ export function buildGoogleOriginDiagnosticHint(origin: string): string {
   return `Ensure ${safeOrigin} is listed under Authorized JavaScript origins in Google Cloud Console for this OAuth 2.0 Web Client.`;
 }
 
+export type AuthFailureRecovery =
+  | { kind: 'redirect_login'; email: string; message: string }
+  | { kind: 'verify_email'; email: string; message: string; retryAfter?: number }
+  | { kind: 'prompt_google'; email: string; message: string }
+  | { kind: 'error'; message: string };
+
+export function resolveRegistrationErrorRecovery(
+  err: {
+    code?: string;
+    action?: string;
+    authProvider?: string;
+    requiresVerification?: boolean;
+    email?: string;
+    retryAfter?: number;
+    message?: string;
+  } | null | undefined,
+  fallbackEmail: string
+): AuthFailureRecovery {
+  const email = normalizeEmailInput(err?.email || fallbackEmail);
+  const message = (err?.message || '').trim() || 'Could not create your account. Please check your details.';
+  if (err?.code === 'EMAIL_ALREADY_REGISTERED' || err?.action === 'SIGN_IN') {
+    return {
+      kind: 'redirect_login',
+      email,
+      message: err?.message || 'An account with this email is already registered. Please sign in.',
+    };
+  }
+  if (
+    err?.code === 'EMAIL_PENDING_VERIFICATION' ||
+    err?.action === 'VERIFY_EMAIL' ||
+    err?.requiresVerification
+  ) {
+    return {
+      kind: 'verify_email',
+      email,
+      message,
+      retryAfter: err?.retryAfter,
+    };
+  }
+  if (err?.code === 'EMAIL_EXISTS_GOOGLE' || err?.action === 'GOOGLE_SIGN_IN') {
+    return {
+      kind: 'prompt_google',
+      email,
+      message,
+    };
+  }
+  return { kind: 'error', message };
+}
+
 export function buildVerifyEmailRoute(
   email: string,
   redirectTarget: string,

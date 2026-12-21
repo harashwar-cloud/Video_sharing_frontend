@@ -21,6 +21,7 @@ export const VerifyEmail: React.FC = () => {
     email?: string;
     from?: string;
     cooldownSeconds?: number;
+    infoNotice?: string;
   } | null) || {};
   const redirectTarget = sanitizeRedirectPath(
     searchParams.get('redirect') || stateObj.from,
@@ -44,7 +45,7 @@ export const VerifyEmail: React.FC = () => {
     typeof stateObj.cooldownSeconds === 'number' ? stateObj.cooldownSeconds : 0
   );
   const [error, setError] = useState('');
-  const [infoMessage, setInfoMessage] = useState('');
+  const [infoMessage, setInfoMessage] = useState(stateObj.infoNotice || '');
   const [verified, setVerified] = useState(false);
   const [verifiedRole, setVerifiedRole] = useState<string>('ROLE_USER');
 
