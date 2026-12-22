@@ -274,6 +274,11 @@ const request = async (endpoint: string, options: RequestInit = {}) => {
       }
       break;
     } catch (networkErr) {
+      if (options.signal?.aborted) {
+        throw networkErr instanceof Error
+          ? networkErr
+          : new DOMException('The operation was aborted.', 'AbortError');
+      }
       const elapsed = Date.now() - startMs;
       const didTimeout = elapsed >= timeoutMs - 50;
       lastErrorMsg = classifyNetworkFailure(networkErr, didTimeout);
@@ -879,6 +884,8 @@ export const api = {
     request(`/rooms/${encodeURIComponent(normalizeRoomCode(code))}/permission-history`),
   getAnalytics: (code: string) =>
     request(`/rooms/${encodeURIComponent(normalizeRoomCode(code))}/analytics`),
+  getRoomPlaybackMetrics: (code: string) =>
+    request(`/rooms/${encodeURIComponent(normalizeRoomCode(code))}/playback-metrics`),
   changeVideo: (code: string, videoId: string | number) =>
     request(`/rooms/${encodeURIComponent(normalizeRoomCode(code))}/change-video/${encodeURIComponent(String(videoId))}`, {
       method: 'POST',
@@ -963,15 +970,19 @@ export const api = {
       `/google-drive/files/${encodeURIComponent(fileId)}${queryStr ? `?${queryStr}` : ''}`
     );
   },
-  createDrivePlaybackSession: (payload: {
-    fileId?: string;
-    roomCode?: string;
-    sourceUrl?: string;
-    fileName?: string;
-    preferPublic?: boolean;
-  }): Promise<DrivePlaybackSession> =>
+  createDrivePlaybackSession: (
+    payload: {
+      fileId?: string;
+      roomCode?: string;
+      sourceUrl?: string;
+      fileName?: string;
+      preferPublic?: boolean;
+    },
+    opts?: { signal?: AbortSignal }
+  ): Promise<DrivePlaybackSession> =>
     request('/google-drive/playback/create', {
       method: 'POST',
+      signal: opts?.signal,
       body: JSON.stringify({
         ...payload,
         ...(payload.roomCode ? { roomCode: normalizeRoomCode(payload.roomCode) } : {}),
@@ -985,7 +996,12 @@ export const api = {
     code: string,
     fileId: string,
     preferPublic = false
-  ): Promise<{ room: RoomSummary; driveFile: DriveVideoItem; sharingNotice?: string | null }> =>
+  ): Promise<{
+    room: RoomSummary;
+    driveFile: DriveVideoItem;
+    hostPlayback?: DrivePlaybackSession;
+    sharingNotice?: string | null;
+  }> =>
     request(`/rooms/${encodeURIComponent(normalizeRoomCode(code))}/drive-video`, {
       method: 'POST',
       body: JSON.stringify({ fileId, preferPublic }),

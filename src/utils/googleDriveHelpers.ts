@@ -328,41 +328,108 @@ export function formatDriveUserError(
   return msg;
 }
 
+export interface SyncThresholdsConfig {
+  /** Drift below this threshold applies zero correction (ms). Default: 100ms. */
+  noCorrectionMs?: number;
+  /** Drift between noCorrectionMs and rateCorrectionMaxMs applies gentle rate nudge (ms). Default: 300ms. */
+  rateCorrectionMaxMs?: number;
+  /** Minimum interval between hard corrective seeks to prevent keyframe thrashing (ms). Default: 2500ms. */
+  seekCooldownMs?: number;
+  /** Drift above which a hard seek overrides cooldown during keyframe settling (ms). Default: 1200ms. */
+  keyframeGraceDriftMs?: number;
+  /** Drift threshold considered a major seek operation (ms). Default: 350ms. */
+  majorSeekMs?: number;
+  /** Maximum rate delta applied during smooth catchup/slowdown. Default: 0.06 (+/-6%). */
+  maxRateDelta?: number;
+}
+
+export const DEFAULT_SYNC_THRESHOLDS: Required<SyncThresholdsConfig> = {
+  noCorrectionMs: 100,
+  rateCorrectionMaxMs: 300,
+  seekCooldownMs: 2500,
+  keyframeGraceDriftMs: 1200,
+  majorSeekMs: 350,
+  maxRateDelta: 0.06,
+};
+
+export interface ComputeSyncOptions extends SyncThresholdsConfig {
+  lastCorrectiveSeekAtMs?: number;
+  nowMs?: number;
+}
+
 export type SyncAdjustmentAction =
-  | { type: 'none'; driftMs: number }
-  | { type: 'rate'; driftMs: number; rateMultiplier: number }
-  | { type: 'seek'; driftMs: number; targetTime: number };
+  | { type: 'none'; driftMs: number; signedDriftMs: number }
+  | { type: 'rate'; driftMs: number; signedDriftMs: number; rateMultiplier: number }
+  | { type: 'seek'; driftMs: number; signedDriftMs: number; targetTime: number };
 
 /**
- * Drift threshold engine matching Phase 7 accuracy rules:
- * - < 300ms: no correction
- * - 300-1000ms: gentle playbackRate nudge when playing
- * - > 1000ms: seek directly to targetTime
+ * Configurable tiered drift threshold engine with keyframe cooldown protection:
+ * - < 100ms (configurable): no correction
+ * - 100ms - 300ms (configurable): gentle proportional playbackRate nudge when playing
+ * - > 300ms (configurable): seek directly to targetTime (protected by seekCooldownMs so
+ *   keyframe snapping does not trigger repeated seek loops)
  */
 export function computeSyncAdjustment(
   localTimeSeconds: number,
   targetTimeSeconds: number,
-  isPlaying: boolean
+  isPlaying: boolean,
+  options?: ComputeSyncOptions
 ): SyncAdjustmentAction {
   if (!Number.isFinite(localTimeSeconds) || !Number.isFinite(targetTimeSeconds)) {
-    return { type: 'none', driftMs: 0 };
+    return { type: 'none', driftMs: 0, signedDriftMs: 0 };
   }
+  const cfg = {
+    noCorrectionMs: Math.max(20, Number(options?.noCorrectionMs ?? DEFAULT_SYNC_THRESHOLDS.noCorrectionMs)),
+    rateCorrectionMaxMs: Math.max(
+      80,
+      Number(options?.rateCorrectionMaxMs ?? DEFAULT_SYNC_THRESHOLDS.rateCorrectionMaxMs)
+    ),
+    seekCooldownMs: Math.max(0, Number(options?.seekCooldownMs ?? DEFAULT_SYNC_THRESHOLDS.seekCooldownMs)),
+    keyframeGraceDriftMs: Math.max(
+      300,
+      Number(options?.keyframeGraceDriftMs ?? DEFAULT_SYNC_THRESHOLDS.keyframeGraceDriftMs)
+    ),
+    maxRateDelta: Math.min(0.15, Math.max(0.02, Number(options?.maxRateDelta ?? DEFAULT_SYNC_THRESHOLDS.maxRateDelta))),
+  };
+
   const diffSec = targetTimeSeconds - localTimeSeconds;
+  const signedDriftMs = Math.round(diffSec * 1000);
   const absDriftMs = Math.abs(diffSec) * 1000;
 
-  if (absDriftMs < 300) {
-    return { type: 'none', driftMs: Math.round(absDriftMs) };
+  if (absDriftMs < cfg.noCorrectionMs) {
+    return { type: 'none', driftMs: Math.round(absDriftMs), signedDriftMs };
   }
-  if (isPlaying && absDriftMs <= 1000) {
+
+  if (isPlaying && absDriftMs <= cfg.rateCorrectionMaxMs) {
+    const span = Math.max(1, cfg.rateCorrectionMaxMs - cfg.noCorrectionMs);
+    const ratio = Math.min(1, Math.max(0.25, (absDriftMs - cfg.noCorrectionMs) / span));
+    const delta = Number((0.02 + ratio * (cfg.maxRateDelta - 0.02)).toFixed(3));
     return {
       type: 'rate',
       driftMs: Math.round(absDriftMs),
-      rateMultiplier: diffSec > 0 ? 1.05 : 0.95,
+      signedDriftMs,
+      rateMultiplier: Number((diffSec > 0 ? 1 + delta : 1 - delta).toFixed(3)),
     };
   }
+
+  const lastSeekAt = Number(options?.lastCorrectiveSeekAtMs || 0);
+  const nowMs = Number(options?.nowMs ?? Date.now());
+  const inSeekCooldown = lastSeekAt > 0 && nowMs - lastSeekAt < cfg.seekCooldownMs;
+
+  if (isPlaying && inSeekCooldown && absDriftMs < cfg.keyframeGraceDriftMs) {
+    // Allow brief decoder/keyframe catchup using max gentle rate instead of repeatedly re-seeking
+    return {
+      type: 'rate',
+      driftMs: Math.round(absDriftMs),
+      signedDriftMs,
+      rateMultiplier: Number((diffSec > 0 ? 1 + cfg.maxRateDelta : 1 - cfg.maxRateDelta).toFixed(3)),
+    };
+  }
+
   return {
     type: 'seek',
     driftMs: Math.round(absDriftMs),
+    signedDriftMs,
     targetTime: Math.max(0, targetTimeSeconds),
   };
 }

@@ -18,8 +18,10 @@ import {
 import { Tooltip } from '@astryxdesign/core/Tooltip';
 import {
   computeSyncAdjustment,
+  DEFAULT_SYNC_THRESHOLDS,
   type DrivePlaybackQuality,
   type PlaybackTelemetrySnapshot,
+  type SyncThresholdsConfig,
 } from '../utils/googleDriveHelpers';
 import {
   estimateCalibratedTargetTime,
@@ -63,9 +65,12 @@ interface VideoPlayerProps {
   /** Source type — determines loading/buffering behavior */
   videoSource?: VideoSource;
   crossOrigin?: 'anonymous' | 'use-credentials';
-  /** When true the player shows a "Loading from Drive..." overlay until canplay fires */
+  /** When true the player shows a loading state until media can start */
   isPreloading?: boolean;
   isPlayDisabled?: boolean;
+  isSocketReconnecting?: boolean;
+  rttMs?: number;
+  syncThresholds?: SyncThresholdsConfig;
   adaptiveSupported?: boolean;
   adaptiveManifestType?: 'hls' | 'dash' | null;
   qualities?: DrivePlaybackQuality[];
@@ -75,8 +80,23 @@ interface VideoPlayerProps {
   onPlaybackChange?: (
     action: 'PLAY' | 'PAUSE' | 'SEEK' | 'BUFFERING' | 'TIME_HEARTBEAT' | 'ERROR' | 'VIDEO_ENDED',
     time: number,
-    extra?: { playbackRate?: number; playing?: boolean; duration?: number }
+    extra?: {
+      playbackRate?: number;
+      playing?: boolean;
+      duration?: number;
+      coordinatedSeek?: boolean;
+      wasPlaying?: boolean;
+      operationId?: string;
+    }
   ) => void;
+  onSeekAck?: (ack: {
+    operationId: string;
+    playbackRevision: number;
+    currentTime: number;
+    seekDurationMs: number;
+    bufferedAhead: number;
+  }) => void;
+  onTelemetrySample?: (metrics: Record<string, number>) => void;
   onDurationLoaded?: (duration: number) => void;
   /** Called once the video has buffered enough to play without stalling */
   onCanPlayReady?: () => void;
@@ -104,6 +124,13 @@ interface VideoPlayerProps {
     playbackRate?: number;
     updatedAt: number;
     syncSeq?: number;
+    playbackRevision?: number;
+    operationId?: string | null;
+    scheduledStartAt?: number | null;
+    awaitingSeekAck?: boolean;
+    willResume?: boolean;
+    reason?: string;
+    isController?: boolean;
     sender?: string;
     targetUsername?: string;
   };
@@ -114,6 +141,9 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   isAdmin,
   isHeartbeatEmitter,
   clockOffsetMs = 0,
+  rttMs = 0,
+  isSocketReconnecting = false,
+  syncThresholds,
   currentUsername = '',
   videoSource = 'remote',
   crossOrigin,
@@ -126,6 +156,8 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   compatibilityWarning = null,
   initialPlaybackMethod = null,
   onPlaybackChange,
+  onSeekAck,
+  onTelemetrySample,
   onDurationLoaded,
   onCanPlayReady,
   onBufferedReady,
@@ -137,12 +169,16 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const videoRef = useRef<HTMLVideoElement>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
+  const [scrubPreviewTime, setScrubPreviewTime] = useState<number | null>(null);
   const [duration, setDuration] = useState(0);
   const [volume, setVolume] = useState(1);
   const [isMuted, setIsMuted] = useState(false);
-  // isBuffering: only meaningful for drive/remote — never shown for local
+  // isBuffering / isSeeking / isRecovering: only meaningful for drive/remote
   const [isBuffering, setIsBuffering] = useState(false);
-  const [latencyText, setLatencyText] = useState('0ms');
+  const [isSeekingState, setIsSeekingState] = useState(false);
+  const [isCoordinatingSeek, setIsCoordinatingSeek] = useState(false);
+  const [isRecoveringStream, setIsRecoveringStream] = useState(false);
+  const [measuredDriftMs, setMeasuredDriftMs] = useState(0);
   const [localError, setLocalError] = useState<string | null>(null);
 
   const [showControls, setShowControls] = useState(true);
@@ -174,7 +210,25 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const seekStartedMsRef = useRef<number | null>(null);
   const clockOffsetMsRef = useRef<number>(Number(clockOffsetMs || 0));
   clockOffsetMsRef.current = Number(clockOffsetMs || 0);
-  const lastManualSeekRef = useRef<{ time: number; at: number } | null>(null);
+  const rttMsRef = useRef<number>(Number(rttMs || 0));
+  rttMsRef.current = Number(rttMs || 0);
+  const isDraggingScrubberRef = useRef<boolean>(false);
+  const latestScrubValRef = useRef<number | null>(null);
+  const scrubCoalesceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastManualSeekRef = useRef<{ time: number; at: number; opId: string } | null>(null);
+  const intendedPlayingBeforeSeekRef = useRef<boolean | null>(null);
+  const remoteSeekGuardRef = useRef<{
+    time: number;
+    atMs: number;
+    operationId: string | null;
+    revision: number;
+    awaitingAck: boolean;
+  } | null>(null);
+  const lastCorrectiveSeekAtRef = useRef<number>(0);
+  const scheduledPlayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const seekAckTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const recoveryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const recoveryCountRef = useRef<number>(0);
   const emitHeartbeat = isHeartbeatEmitter ?? isAdmin;
   const [telemetry, setTelemetry] = useState<PlaybackTelemetrySnapshot>({
     provider: videoSource,
@@ -366,8 +420,14 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const [hostBuffering, setHostBuffering] = useState(false);
   const [hostError, setHostError] = useState(false);
   const [isAdminBuffering, setIsAdminBuffering] = useState(false);
+  const isAdminBufferingRef = useRef(false);
+  const pendingAdminResumeRef = useRef(false);
+  const isCoordinatingSeekRef = useRef(false);
+  isCoordinatingSeekRef.current = isCoordinatingSeek;
   const isAdminRef = useRef(isAdmin);
   isAdminRef.current = isAdmin;
+  const bufferedAheadRef = useRef<number>(0);
+  bufferedAheadRef.current = telemetry.bufferedAheadSeconds;
   const currentUsernameRef = useRef(currentUsername);
   currentUsernameRef.current = currentUsername;
   const syncStateRef = useRef(syncState);
@@ -381,6 +441,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     }
     setIsBuffering(false);
     setIsAdminBuffering(false);
+    isAdminBufferingRef.current = false;
   }, []);
 
   // For local files: track canplay fired (used to fire onBufferedReady exactly once)
@@ -389,13 +450,119 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
   const isLocal = videoSource === 'local';
 
+  // Compute real stream buffer progress for initial load overlay (never fake increments)
+  useEffect(() => {
+    if (isLocal) return;
+    if (!isPreloading) {
+      if (driveProgressRef.current) clearInterval(driveProgressRef.current);
+      setDriveProgress(100);
+      const t = setTimeout(() => setShowDriveLoader(false), 250);
+      return () => clearTimeout(t);
+    }
+    setShowDriveLoader(true);
+    setDriveProgress(0);
+    driveProgressRef.current = setInterval(() => {
+      const v = videoRef.current;
+      if (!v) return;
+      if (v.buffered.length > 0) {
+        const end = v.buffered.end(v.buffered.length - 1);
+        const pct = Math.min(99, Math.max(5, Math.round((end / MIN_BUFFER_SECONDS) * 100)));
+        setDriveProgress(pct);
+      } else if (v.readyState >= 1) {
+        setDriveProgress((prev) => Math.max(prev, 25));
+      }
+    }, 200);
+    return () => {
+      if (driveProgressRef.current) clearInterval(driveProgressRef.current);
+    };
+  }, [isPreloading, isLocal]);
+
+  const isSyncingRef = useRef(false);
+  const syncResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const remotePlayPauseGuardRef = useRef<number>(0);
+  const onSeekAckRef = useRef(onSeekAck);
+  onSeekAckRef.current = onSeekAck;
+  const onTelemetrySampleRef = useRef(onTelemetrySample);
+  onTelemetrySampleRef.current = onTelemetrySample;
+  const onPlaybackChangeRef = useRef(onPlaybackChange);
+  onPlaybackChangeRef.current = onPlaybackChange;
+  const syncThresholdsRef = useRef(syncThresholds);
+  syncThresholdsRef.current = syncThresholds;
+
+  const beginSyncSuppression = useCallback((durationMs = 180, guardPlayPause = false) => {
+    if (syncResetTimerRef.current) {
+      clearTimeout(syncResetTimerRef.current);
+      syncResetTimerRef.current = null;
+    }
+    isSyncingRef.current = true;
+    if (guardPlayPause) {
+      // Async native play/pause events from programmatic sync can fire after 160ms; guard 600ms against multi-admin echo.
+      remotePlayPauseGuardRef.current = performance.now() + Math.max(durationMs, 600);
+    }
+    syncResetTimerRef.current = setTimeout(() => {
+      syncResetTimerRef.current = null;
+      isSyncingRef.current = false;
+    }, durationMs);
+  }, []);
+
+  const clearSyncSuppression = useCallback(() => {
+    if (syncResetTimerRef.current) {
+      clearTimeout(syncResetTimerRef.current);
+      syncResetTimerRef.current = null;
+    }
+    isSyncingRef.current = false;
+    remotePlayPauseGuardRef.current = 0;
+  }, []);
+
+  const clearScheduledSyncTimers = useCallback(() => {
+    if (scheduledPlayTimerRef.current) {
+      clearTimeout(scheduledPlayTimerRef.current);
+      scheduledPlayTimerRef.current = null;
+    }
+    if (seekAckTimeoutRef.current) {
+      clearTimeout(seekAckTimeoutRef.current);
+      seekAckTimeoutRef.current = null;
+    }
+    if (recoveryTimerRef.current) {
+      clearTimeout(recoveryTimerRef.current);
+      recoveryTimerRef.current = null;
+    }
+    if (scrubCoalesceTimerRef.current) {
+      clearTimeout(scrubCoalesceTimerRef.current);
+      scrubCoalesceTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (bufferingTimerRef.current) {
+        clearTimeout(bufferingTimerRef.current);
+      }
+      clearSyncSuppression();
+      clearScheduledSyncTimers();
+    };
+  }, [clearScheduledSyncTimers, clearSyncSuppression]);
+
   // Reset on videoUrl change
   useEffect(() => {
     setDuration(0);
     setCurrentTime(0);
+    setScrubPreviewTime(null);
+    latestScrubValRef.current = null;
+    isDraggingScrubberRef.current = false;
+    recoveryCountRef.current = 0;
+    lastCorrectiveSeekAtRef.current = 0;
+    remoteSeekGuardRef.current = null;
+    intendedPlayingBeforeSeekRef.current = null;
+    pendingAdminResumeRef.current = false;
+    clearSyncSuppression();
     clearBufferingIndicators();
+    clearScheduledSyncTimers();
     setHostBuffering(false);
     setHostError(false);
+    setIsSeekingState(false);
+    setIsCoordinatingSeek(false);
+    setIsRecoveringStream(false);
     viewerReadySentRef.current = false;
     setAudioTracks([]);
     setShowAudioMenu(false);
@@ -426,42 +593,6 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [videoUrl]);
 
-  // Drive loader overlay: only for drive/remote
-  useEffect(() => {
-    if (isLocal) return; // no overlay for local files
-
-    if (isPreloading) {
-      setShowDriveLoader(true);
-      setDriveProgress(0);
-      let progress = 0;
-      driveProgressRef.current = setInterval(() => {
-        progress += Math.max(0.5, (90 - progress) * 0.04);
-        if (progress >= 90) {
-          progress = 90;
-          if (driveProgressRef.current) clearInterval(driveProgressRef.current);
-        }
-        setDriveProgress(Math.round(progress));
-      }, 150);
-    } else {
-      if (driveProgressRef.current) clearInterval(driveProgressRef.current);
-      setDriveProgress(100);
-      setTimeout(() => setShowDriveLoader(false), 600);
-    }
-    return () => {
-      if (driveProgressRef.current) clearInterval(driveProgressRef.current);
-    };
-  }, [isPreloading, isLocal]);
-
-  const isSyncingRef = useRef(false);
-
-  useEffect(() => {
-    return () => {
-      if (bufferingTimerRef.current) {
-        clearTimeout(bufferingTimerRef.current);
-      }
-    };
-  }, []);
-
   const applySyncStateToVideo = useCallback(
     (state: NonNullable<VideoPlayerProps['syncState']>, forceImmediateSeek = false) => {
       const video = videoRef.current;
@@ -473,15 +604,21 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       }
 
       if (action === 'BUFFERING') {
-        if (!isLocal) {
+        const isSelfEcho = Boolean(
+          isAdminRef.current &&
+            state.sender &&
+            currentUsernameRef.current &&
+            state.sender === currentUsernameRef.current
+        );
+        if (!isLocal && !isSelfEcho && state.isController !== false) {
           setHostBuffering(true);
           setHostError(false);
-          if (!video.paused) video.pause();
-          setIsPlaying(false);
         }
         return;
       }
       if (action === 'ERROR') {
+        clearScheduledSyncTimers();
+        setIsCoordinatingSeek(false);
         if (!isAdminRef.current) {
           setHostError(true);
         }
@@ -494,9 +631,39 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       setHostBuffering(false);
       setHostError(false);
 
-      // Controllers do not self-seek/rewind on their own echoed PLAY/PAUSE/SEEK updates;
-      // only apply remote controller overrides or an explicit SYNC_STATE aimed at this tab.
-      if (isAdminRef.current) {
+      // Ignore Admin's own older SEEK echo superseded by a newer local seek in rapid scrubbing/skipping.
+      if (
+        action === 'SEEK' &&
+        isAdminRef.current &&
+        state.sender &&
+        currentUsernameRef.current &&
+        state.sender === currentUsernameRef.current &&
+        lastManualSeekRef.current &&
+        performance.now() - lastManualSeekRef.current.at < 8000 &&
+        state.operationId &&
+        lastManualSeekRef.current.opId &&
+        state.operationId !== lastManualSeekRef.current.opId
+      ) {
+        return;
+      }
+
+      if (
+        action === 'PLAY' ||
+        action === 'PAUSE' ||
+        action === 'VIDEO_ENDED' ||
+        (action === 'SEEK' && !state.awaitingSeekAck)
+      ) {
+        intendedPlayingBeforeSeekRef.current = null;
+      }
+
+      const isCoordinatedBarrierEvent = Boolean(
+        (action === 'SEEK' && state.awaitingSeekAck) ||
+          (action === 'PLAY' && state.reason === 'COORDINATED_SEEK_RESUME')
+      );
+
+      // Controllers do not self-seek/rewind on their own echoed PLAY/PAUSE/TIME_HEARTBEAT updates;
+      // they DO participate in explicit coordinated seek barriers or SYNC_STATE or remote controller actions.
+      if (isAdminRef.current && !isCoordinatedBarrierEvent) {
         const isTargetedJoinSync =
           action === 'SYNC_STATE' &&
           (!state.targetUsername ||
@@ -512,77 +679,141 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
       const {
         targetTime,
-        latencyMs,
         rate: targetRate,
+        waitingForScheduledStart,
+        scheduledDelayMs,
       } = estimateCalibratedTargetTime({
         currentTime: state.currentTime,
         playing: state.playing,
         updatedAtMs: state.updatedAt,
         clockOffsetMs: clockOffsetMsRef.current,
         playbackRate: state.playbackRate,
+        scheduledStartAt: state.scheduledStartAt,
       });
-      if (state.playing) {
-        setLatencyText(`${latencyMs > 0 ? latencyMs : 5}ms`);
-      } else {
-        setLatencyText('Synced');
-      }
 
-      // If metadata has not loaded yet, wait for loadedmetadata before seeking/playing from 0:00
       if (video.readyState < 1) {
         setPlaybackRate(targetRate);
         return;
       }
 
-      isSyncingRef.current = true;
+      if (scheduledPlayTimerRef.current) {
+        clearTimeout(scheduledPlayTimerRef.current);
+        scheduledPlayTimerRef.current = null;
+      }
+
+      beginSyncSuppression(200, true);
       setPlaybackRate(targetRate);
 
       const clampedTarget = Math.min(targetTime, video.duration || targetTime);
-      const adj = computeSyncAdjustment(video.currentTime, clampedTarget, state.playing);
-      if (forceImmediateSeek && Math.abs(video.currentTime - clampedTarget) > 0.35) {
+      const isHoldForSeekAck = action === 'SEEK' && Boolean(state.awaitingSeekAck);
+      setIsCoordinatingSeek(isHoldForSeekAck || waitingForScheduledStart);
+
+      const adj = computeSyncAdjustment(video.currentTime, clampedTarget, state.playing, {
+        ...syncThresholdsRef.current,
+        lastCorrectiveSeekAtMs: lastCorrectiveSeekAtRef.current,
+      });
+      setMeasuredDriftMs(adj.driftMs);
+
+      const shouldHardSeek =
+        isHoldForSeekAck ||
+        action === 'SEEK' ||
+        (forceImmediateSeek && adj.driftMs >= 250) ||
+        adj.type === 'seek';
+
+      if (shouldHardSeek && Math.abs(video.currentTime - clampedTarget) > 0.05) {
+        const nextSeekTarget = Math.min(clampedTarget, video.duration || clampedTarget);
+        remoteSeekGuardRef.current = {
+          time: nextSeekTarget,
+          atMs: performance.now(),
+          operationId: state.operationId || null,
+          revision: Number(state.playbackRevision ?? state.syncSeq ?? 0),
+          awaitingAck: isHoldForSeekAck,
+        };
+        if (adj.type === 'seek') {
+          lastCorrectiveSeekAtRef.current = Date.now();
+        }
         video.playbackRate = targetRate;
-        video.currentTime = clampedTarget;
-      } else if (adj.type === 'seek') {
-        video.playbackRate = targetRate;
-        video.currentTime = Math.min(adj.targetTime, video.duration || adj.targetTime);
-      } else if (adj.type === 'rate') {
-        video.playbackRate = Number((targetRate * adj.rateMultiplier).toFixed(2));
+        video.currentTime = nextSeekTarget;
+      } else if (isHoldForSeekAck && state.operationId) {
+        if (!video.seeking && video.readyState >= 3) {
+          // Already buffered at target frame -> emit SEEK_ACK immediately so coordinated barrier never stalls
+          const revNum = Number(state.playbackRevision ?? state.syncSeq ?? 0);
+          queueMicrotask(() => {
+            onSeekAckRef.current?.({
+              operationId: String(state.operationId),
+              playbackRevision: revNum,
+              currentTime: video.currentTime,
+              seekDurationMs: 0,
+              bufferedAhead: bufferedAheadRef.current,
+            });
+          });
+        } else {
+          // Wait until target frame finishes seeking/buffering before emitting SEEK_ACK
+          remoteSeekGuardRef.current = {
+            time: Math.min(clampedTarget, video.duration || clampedTarget),
+            atMs: performance.now(),
+            operationId: state.operationId || null,
+            revision: Number(state.playbackRevision ?? state.syncSeq ?? 0),
+            awaitingAck: true,
+          };
+        }
+      } else if (adj.type === 'rate' && !isHoldForSeekAck && !waitingForScheduledStart) {
+        video.playbackRate = Number((targetRate * adj.rateMultiplier).toFixed(3));
       } else {
         video.playbackRate = targetRate;
       }
 
-      if (state.playing) {
-        if (video.paused) {
-          video
-            .play()
-            .then(() => {
-              setShowSyncOverlay(false);
-            })
-            .catch(() => {
-              setIsMuted(true);
-              video.muted = true;
-              video
-                .play()
-                .then(() => {
-                  setShowSyncOverlay(false);
-                })
-                .catch(() => {
-                  setShowSyncOverlay(true);
-                });
-            });
-        } else {
+      const startVideoPlayback = () => {
+        const v = videoRef.current;
+        if (!v) return;
+        setIsCoordinatingSeek(false);
+        if (!v.paused) {
           setShowSyncOverlay(false);
+          setIsPlaying(true);
+          return;
+        }
+        beginSyncSuppression(240, true);
+        v.play()
+          .then(() => {
+            setShowSyncOverlay(false);
+            setIsPlaying(true);
+          })
+          .catch(() => {
+            setIsMuted(true);
+            v.muted = true;
+            beginSyncSuppression(240, true);
+            v.play()
+              .then(() => {
+                setShowSyncOverlay(false);
+                setIsPlaying(true);
+              })
+              .catch(() => {
+                setShowSyncOverlay(true);
+              });
+          });
+      };
+
+      if (isHoldForSeekAck) {
+        if (!video.paused) video.pause();
+        setIsPlaying(false);
+      } else if (state.playing) {
+        if (waitingForScheduledStart && scheduledDelayMs > 0) {
+          if (!video.paused) video.pause();
+          scheduledPlayTimerRef.current = setTimeout(() => {
+            scheduledPlayTimerRef.current = null;
+            startVideoPlayback();
+          }, scheduledDelayMs);
+        } else {
+          startVideoPlayback();
         }
       } else {
         setShowSyncOverlay(false);
+        setIsCoordinatingSeek(false);
         if (!video.paused) video.pause();
+        setIsPlaying(false);
       }
-
-      setIsPlaying(state.playing);
-      setTimeout(() => {
-        isSyncingRef.current = false;
-      }, 150);
     },
-    [isLocal]
+    [beginSyncSuppression, clearScheduledSyncTimers, isLocal]
   );
 
   // Sync state handler for viewers and newly joining tabs
@@ -597,42 +828,88 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     const interval = setInterval(() => {
       const video = videoRef.current;
       if (!video || video.readyState < 1) return;
-      onPlaybackChange?.('TIME_HEARTBEAT', video.currentTime, {
+      // Avoid emitting contradictory "playing: true" heartbeats from a frozen timestamp while stalled/seeking
+      if (!video.paused && (video.seeking || video.readyState < 3 || isAdminBufferingRef.current || isCoordinatingSeekRef.current)) {
+        return;
+      }
+      onPlaybackChangeRef.current?.('TIME_HEARTBEAT', video.currentTime, {
         playbackRate: video.playbackRate || 1,
         playing: !video.paused,
         duration: Number.isFinite(video.duration) ? video.duration : undefined,
       });
     }, 4000);
     return () => clearInterval(interval);
-  }, [emitHeartbeat, onPlaybackChange]);
+  }, [emitHeartbeat]);
 
-  // Periodic tiered drift check for viewers using server-calibrated clock offset
+  // Periodic tiered drift check for viewers using server-calibrated clock offset and keyframe cooldown
   useEffect(() => {
     if (isAdmin) return;
     const interval = setInterval(() => {
       const video = videoRef.current;
-      if (!video || !syncState) return;
-      const { targetTime: expectedTime, rate: targetRate } = estimateCalibratedTargetTime({
+      if (!video || !syncState || video.readyState < 2 || video.seeking) return;
+      const {
+        targetTime: expectedTime,
+        rate: targetRate,
+        waitingForScheduledStart,
+      } = estimateCalibratedTargetTime({
         currentTime: syncState.currentTime,
         playing: syncState.playing,
         updatedAtMs: syncState.updatedAt,
         clockOffsetMs: clockOffsetMsRef.current,
         playbackRate: syncState.playbackRate,
+        scheduledStartAt: syncState.scheduledStartAt,
       });
-      const adj = computeSyncAdjustment(video.currentTime, expectedTime, syncState.playing);
+      if (waitingForScheduledStart || (syncState.action === 'SEEK' && syncState.awaitingSeekAck)) {
+        return;
+      }
+      const adj = computeSyncAdjustment(video.currentTime, expectedTime, syncState.playing, {
+        ...syncThresholdsRef.current,
+        lastCorrectiveSeekAtMs: lastCorrectiveSeekAtRef.current,
+      });
+      setMeasuredDriftMs(adj.driftMs);
       if (adj.type === 'seek' && syncState.playing) {
-        isSyncingRef.current = true;
+        const clampedTarget = Math.min(adj.targetTime, video.duration || adj.targetTime);
+        beginSyncSuppression(200);
+        lastCorrectiveSeekAtRef.current = Date.now();
+        remoteSeekGuardRef.current = {
+          time: clampedTarget,
+          atMs: performance.now(),
+          operationId: syncState.operationId || null,
+          revision: Number(syncState.playbackRevision ?? syncState.syncSeq ?? 0),
+          awaitingAck: false,
+        };
         video.playbackRate = targetRate;
-        video.currentTime = Math.min(adj.targetTime, video.duration || adj.targetTime);
-        setTimeout(() => { isSyncingRef.current = false; }, 100);
+        video.currentTime = clampedTarget;
       } else if (adj.type === 'rate' && syncState.playing) {
-        video.playbackRate = Number((targetRate * adj.rateMultiplier).toFixed(2));
-      } else if (video.playbackRate !== targetRate) {
+        const nextRate = Number((targetRate * adj.rateMultiplier).toFixed(3));
+        if (Math.abs(video.playbackRate - nextRate) > 0.005) {
+          video.playbackRate = nextRate;
+        }
+      } else if (Math.abs(video.playbackRate - targetRate) > 0.005) {
         video.playbackRate = targetRate;
       }
-    }, 1500);
+    }, 1200);
     return () => clearInterval(interval);
   }, [syncState, isAdmin]);
+
+  // Periodic anonymized internal telemetry emission
+  useEffect(() => {
+    const interval = setInterval(() => {
+      if (!onTelemetrySampleRef.current) return;
+      onTelemetrySampleRef.current({
+        driftMs: measuredDriftMs,
+        ...(telemetry.startupDelayMs !== null ? { startupDelayMs: telemetry.startupDelayMs } : {}),
+        ...(telemetry.timeToFirstFrameMs !== null ? { timeToFirstFrameMs: telemetry.timeToFirstFrameMs } : {}),
+        ...(telemetry.lastSeekLatencyMs !== null ? { lastSeekLatencyMs: telemetry.lastSeekLatencyMs } : {}),
+        bufferingCount: telemetry.bufferingCount,
+        totalBufferingMs: telemetry.totalBufferingMs,
+        bufferedAheadSeconds: telemetry.bufferedAheadSeconds,
+        recoveryCount: recoveryCountRef.current,
+        rangeErrorCount: telemetry.errorCount,
+      });
+    }, 8000);
+    return () => clearInterval(interval);
+  }, [measuredDriftMs, telemetry]);
 
   useEffect(() => {
     return () => {
@@ -645,7 +922,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     if (!video) return;
     video.muted = false;
     setIsMuted(false);
-    isSyncingRef.current = true;
+    beginSyncSuppression(300, true);
     video.play()
       .then(() => {
         setShowSyncOverlay(false);
@@ -661,7 +938,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         }
       })
       .catch(console.error)
-      .finally(() => { setTimeout(() => { isSyncingRef.current = false; }, 150); });
+      .finally(() => { beginSyncSuppression(160, true); });
   };
 
   // ── Event handlers — behavior differs by videoSource ────────────────────────
@@ -673,7 +950,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
    */
   const handleWaiting = () => {
     const video = videoRef.current;
-    if (isLocal || !video || video.readyState >= 3) return;
+    if (isLocal || !video || video.readyState >= 3 || video.seeking || isCoordinatingSeekRef.current) return;
     if (bufferingStartedMsRef.current === null) {
       bufferingStartedMsRef.current = Date.now();
       setTelemetry((prev) => ({ ...prev, bufferingCount: prev.bufferingCount + 1 }));
@@ -684,11 +961,13 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     bufferingTimerRef.current = setTimeout(() => {
       bufferingTimerRef.current = null;
       const v = videoRef.current;
-      if (!v || v.readyState >= 3) return;
+      if (!v || v.readyState >= 3 || v.seeking || isCoordinatingSeekRef.current) return;
       if (isAdminRef.current && v.paused) return;
-      if (!isAdminRef.current && !syncStateRef.current?.playing && !v.seeking) return;
+      if (!isAdminRef.current && !syncStateRef.current?.playing) return;
       setIsBuffering(true);
       if (isAdminRef.current && !isSyncingRef.current) {
+        isAdminBufferingRef.current = true;
+        pendingAdminResumeRef.current = true;
         setIsAdminBuffering(true);
         onPlaybackChange?.('BUFFERING', v.currentTime || 0);
       }
@@ -696,11 +975,14 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   };
 
   const handlePlaying = () => {
-    const wasAdminBuffering = isAdminBuffering;
+    const wasAdminBuffering = isAdminBufferingRef.current || pendingAdminResumeRef.current;
+    pendingAdminResumeRef.current = false;
     setIsPlaying(true);
     setLocalError(null);
     setHostError(false);
     setHostBuffering(false);
+    setIsRecoveringStream(false);
+    recoveryCountRef.current = 0;
     clearBufferingIndicators();
     const now = Date.now();
     if (bufferingStartedMsRef.current !== null) {
@@ -712,13 +994,41 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       ...prev,
       timeToFirstFrameMs: prev.timeToFirstFrameMs ?? Math.max(0, now - loadStartMsRef.current),
     }));
-    if (isAdmin && !isSyncingRef.current && wasAdminBuffering) {
+    if (isAdminRef.current && !isSyncingRef.current && wasAdminBuffering && !videoRef.current?.paused) {
       onPlaybackChange?.('PLAY', videoRef.current?.currentTime || 0, { playbackRate });
     }
   };
 
   const handleNativeError = () => {
-    const errorObj = videoRef.current?.error;
+    const video = videoRef.current;
+    const errorObj = video?.error;
+
+    // Bounded automatic network stream recovery before failing over to error overlay
+    if (!isLocal && errorObj && errorObj.code === 2 && recoveryCountRef.current < 2 && video) {
+      const attempt = recoveryCountRef.current + 1;
+      recoveryCountRef.current = attempt;
+      const resumeAt = Math.max(0, video.currentTime || currentTime || 0);
+      const shouldResume = isPlaying || Boolean(syncStateRef.current?.playing);
+      setIsRecoveringStream(true);
+      setLocalError(null);
+      if (recoveryTimerRef.current) clearTimeout(recoveryTimerRef.current);
+      recoveryTimerRef.current = setTimeout(() => {
+        recoveryTimerRef.current = null;
+        const v = videoRef.current;
+        if (!v) return;
+        loadStartMsRef.current = Date.now();
+        v.load();
+        if (resumeAt > 0.25) {
+          v.currentTime = resumeAt;
+        }
+        if (shouldResume) {
+          v.play().catch(() => {});
+        }
+      }, attempt === 1 ? 750 : 1800);
+      return;
+    }
+
+    setIsRecoveringStream(false);
     let message = 'A media loading error occurred.';
     if (errorObj) {
       if (errorObj.code === 2) {
@@ -777,14 +1087,17 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
   const handlePlay = () => {
     setIsPlaying(true);
-    if (isAdmin && !isSyncingRef.current) {
+    if (isAdmin && !isSyncingRef.current && performance.now() > remotePlayPauseGuardRef.current) {
       onPlaybackChange?.('PLAY', videoRef.current?.currentTime || 0, { playbackRate });
     }
   };
 
   const handlePause = () => {
     setIsPlaying(false);
-    if (isAdmin && !isSyncingRef.current) {
+    pendingAdminResumeRef.current = false;
+    clearBufferingIndicators();
+    if (isAdmin && !isSyncingRef.current && performance.now() > remotePlayPauseGuardRef.current) {
+      intendedPlayingBeforeSeekRef.current = null;
       onPlaybackChange?.('PAUSE', videoRef.current?.currentTime || 0, { playbackRate });
     }
   };
@@ -809,20 +1122,64 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     const video = videoRef.current;
     if (!video) return;
     setCurrentTime(video.currentTime);
+    setIsSeekingState(false);
+
+    const seekLat = seekStartedMsRef.current !== null ? Math.max(0, Date.now() - seekStartedMsRef.current) : 0;
     if (seekStartedMsRef.current !== null) {
-      const seekLat = Math.max(0, Date.now() - seekStartedMsRef.current);
       seekStartedMsRef.current = null;
       setTelemetry((prev) => ({ ...prev, lastSeekLatencyMs: seekLat }));
     }
     if (isLocal || !syncStateRef.current?.playing || video.readyState >= 3) {
       clearBufferingIndicators();
     }
+
+    let bufferedAhead = 0;
+    for (let i = 0; i < video.buffered.length; i++) {
+      if (video.currentTime >= video.buffered.start(i) && video.currentTime <= video.buffered.end(i)) {
+        bufferedAhead = Number(Math.max(0, video.buffered.end(i) - video.currentTime).toFixed(2));
+        break;
+      }
+    }
+
+    const guard = remoteSeekGuardRef.current;
+    if (guard && performance.now() - guard.atMs < 5000) {
+      if (guard.awaitingAck && guard.operationId) {
+        guard.awaitingAck = false;
+        onSeekAckRef.current?.({
+          operationId: guard.operationId,
+          playbackRevision: guard.revision,
+          currentTime: video.currentTime,
+          seekDurationMs: seekLat,
+          bufferedAhead,
+        });
+      }
+      if (Math.abs(video.currentTime - guard.time) < 2.5 || performance.now() - guard.atMs < 1500) {
+        return;
+      }
+    }
+
     const recentManual = lastManualSeekRef.current;
-    const isDuplicateSeek =
-      recentManual !== null &&
-      performance.now() - recentManual.at < 350 &&
-      Math.abs(video.currentTime - recentManual.time) < 0.35;
-    if (isAdmin && !isSyncingRef.current && !isDuplicateSeek) {
+    const isTrackedManualSeek =
+      recentManual !== null && performance.now() - recentManual.at < 8000;
+    if (isTrackedManualSeek) {
+      if (
+        recentManual?.opId &&
+        syncStateRef.current?.operationId === recentManual.opId &&
+        syncStateRef.current?.awaitingSeekAck
+      ) {
+        onSeekAckRef.current?.({
+          operationId: recentManual.opId,
+          playbackRevision: Number(syncStateRef.current?.playbackRevision ?? syncStateRef.current?.syncSeq ?? 0),
+          currentTime: video.currentTime,
+          seekDurationMs: seekLat,
+          bufferedAhead,
+        });
+      }
+      lastManualSeekRef.current = null;
+      return;
+    }
+
+    if (isAdmin && !isSyncingRef.current) {
       onPlaybackChange?.('SEEK', video.currentTime, { playbackRate });
     }
   };
@@ -862,7 +1219,10 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
   const handleSeeking = () => {
     seekStartedMsRef.current = Date.now();
-    if (!isLocal) setIsBuffering(true);
+    if (!isLocal) {
+      setIsSeekingState(true);
+      setIsBuffering(true);
+    }
   };
 
   /**
@@ -872,6 +1232,9 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
    */
   const handleCanPlay = useCallback(() => {
     clearBufferingIndicators();
+    setIsSeekingState(false);
+    setIsRecoveringStream(false);
+    recoveryCountRef.current = 0;
     setLocalError(null);
     setHostError(false);
     setHostBuffering(false);
@@ -942,9 +1305,11 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
   const togglePlay = useCallback(() => {
     if (!isAdmin || isPlayDisabled || !videoRef.current) return;
+    clearSyncSuppression();
+    intendedPlayingBeforeSeekRef.current = null;
     if (videoRef.current.paused) videoRef.current.play();
     else videoRef.current.pause();
-  }, [isAdmin, isPlayDisabled]);
+  }, [clearSyncSuppression, isAdmin, isPlayDisabled]);
 
   const handleVideoClick = useCallback(() => {
     if (clickTimerRef.current) clearTimeout(clickTimerRef.current);
@@ -975,17 +1340,89 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     }
   }, []);
 
+  const commitManualSeek = useCallback(
+    (seekTarget: number) => {
+      const video = videoRef.current;
+      if (!isAdminRef.current || !video) return;
+      const bounded = Math.max(0, Math.min(seekTarget, video.duration || seekTarget));
+      const diffMs = Math.abs(video.currentTime - bounded) * 1000;
+      const wasPlaying =
+        intendedPlayingBeforeSeekRef.current !== null
+          ? intendedPlayingBeforeSeekRef.current
+          : !video.paused;
+      const majorSeekMs = syncThresholdsRef.current?.majorSeekMs ?? DEFAULT_SYNC_THRESHOLDS.majorSeekMs;
+      const willCoordinate = !isLocal && wasPlaying && diffMs >= majorSeekMs;
+      if (willCoordinate) {
+        intendedPlayingBeforeSeekRef.current = true;
+      }
+      const opId = `op_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+
+      beginSyncSuppression(isLocal ? 60 : 180);
+      seekStartedMsRef.current = Date.now();
+      lastManualSeekRef.current = { time: bounded, at: performance.now(), opId };
+      if (!isLocal) {
+        setIsSeekingState(true);
+      }
+      video.currentTime = bounded;
+      setCurrentTime(bounded);
+      setScrubPreviewTime(null);
+      onPlaybackChangeRef.current?.('SEEK', bounded, {
+        playbackRate,
+        coordinatedSeek: willCoordinate,
+        wasPlaying,
+        operationId: opId,
+      });
+    },
+    [beginSyncSuppression, isLocal, playbackRate]
+  );
+
   const handleScrubberChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (!isAdmin || !videoRef.current) return;
     const seekTarget = parseFloat(e.target.value);
-    isSyncingRef.current = true;
-    seekStartedMsRef.current = Date.now();
-    lastManualSeekRef.current = { time: seekTarget, at: performance.now() };
-    videoRef.current.currentTime = seekTarget;
-    setCurrentTime(seekTarget);
-    onPlaybackChange?.('SEEK', seekTarget, { playbackRate });
-    setTimeout(() => { isSyncingRef.current = false; }, isLocal ? 50 : 150);
+    latestScrubValRef.current = seekTarget;
+    setScrubPreviewTime(seekTarget);
+    if (isDraggingScrubberRef.current) {
+      return;
+    }
+    if (scrubCoalesceTimerRef.current) {
+      clearTimeout(scrubCoalesceTimerRef.current);
+    }
+    scrubCoalesceTimerRef.current = setTimeout(() => {
+      scrubCoalesceTimerRef.current = null;
+      if (latestScrubValRef.current !== null && !isDraggingScrubberRef.current) {
+        const target = latestScrubValRef.current;
+        latestScrubValRef.current = null;
+        commitManualSeek(target);
+      }
+    }, 45);
   };
+
+  const handleScrubberCommit = useCallback(() => {
+    isDraggingScrubberRef.current = false;
+    setIsDraggingScrubber(false);
+    if (scrubCoalesceTimerRef.current) {
+      clearTimeout(scrubCoalesceTimerRef.current);
+      scrubCoalesceTimerRef.current = null;
+    }
+    if (latestScrubValRef.current !== null) {
+      const target = latestScrubValRef.current;
+      latestScrubValRef.current = null;
+      commitManualSeek(target);
+    } else {
+      setScrubPreviewTime(null);
+    }
+  }, [commitManualSeek]);
+
+  useEffect(() => {
+    if (!isDraggingScrubber) return;
+    const onGlobalRelease = () => handleScrubberCommit();
+    window.addEventListener('mouseup', onGlobalRelease);
+    window.addEventListener('touchend', onGlobalRelease);
+    return () => {
+      window.removeEventListener('mouseup', onGlobalRelease);
+      window.removeEventListener('touchend', onGlobalRelease);
+    };
+  }, [isDraggingScrubber, handleScrubberCommit]);
 
   const toggleFullScreen = useCallback(() => {
     if (!videoRef.current) return;
@@ -1033,18 +1470,12 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         toggleFullScreen();
       } else if (key === 'arrowleft' && isAdmin && videoRef.current) {
         e.preventDefault();
-        const t = Math.max(0, videoRef.current.currentTime - 5);
-        lastManualSeekRef.current = { time: t, at: performance.now() };
-        videoRef.current.currentTime = t;
-        setCurrentTime(t);
-        onPlaybackChange?.('SEEK', t, { playbackRate });
+        commitManualSeek(Math.max(0, videoRef.current.currentTime - 5));
       } else if (key === 'arrowright' && isAdmin && videoRef.current) {
         e.preventDefault();
-        const t = Math.min(videoRef.current.duration || currentTime + 5, videoRef.current.currentTime + 5);
-        lastManualSeekRef.current = { time: t, at: performance.now() };
-        videoRef.current.currentTime = t;
-        setCurrentTime(t);
-        onPlaybackChange?.('SEEK', t, { playbackRate });
+        commitManualSeek(
+          Math.min(videoRef.current.duration || currentTime + 5, videoRef.current.currentTime + 5)
+        );
       } else if (key === 'arrowup' && videoRef.current) {
         e.preventDefault();
         const nextVol = Math.min(1, Number((videoRef.current.volume + 0.1).toFixed(2)));
@@ -1072,8 +1503,15 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     return `${m}:${s < 10 ? '0' : ''}${s}`;
   };
 
-  // Whether to show any buffering indicator — NEVER for local files
-  const showBufferingIndicator = !isLocal && (isBuffering || isAdminBuffering || hostBuffering);
+  // Whether to show any buffering / recovery / sync status overlay (NEVER for local files)
+  const showBufferingIndicator =
+    !isLocal &&
+    (isBuffering ||
+      isAdminBuffering ||
+      hostBuffering ||
+      isSeekingState ||
+      isCoordinatingSeek ||
+      isRecoveringStream);
 
   return (
     <div
@@ -1123,9 +1561,10 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
           onCanPlay={handleCanPlay}
           onProgress={handleProgress}
           onWaiting={handleWaiting}
+          onStalled={handleWaiting}
           onPlaying={handlePlaying}
           onError={handleNativeError}
-          preload="metadata"
+          preload="auto"
           playsInline
         />
       )}
@@ -1230,15 +1669,25 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         </div>
       )}
 
-      {/* ── Buffering Spinner (drive/remote only — NEVER for local) ─────── */}
-      {showBufferingIndicator && (
-        <div className="absolute inset-0 flex items-center justify-center bg-black/50 backdrop-blur-xs transition-opacity z-20">
-          <div className="flex flex-col items-center gap-3">
-            <RefreshCw className="w-12 h-12 text-blue-500 animate-spin" />
-            <span className="text-sm font-semibold text-slate-200">
-              {hostBuffering
-                ? 'Host is buffering... Please wait'
-                : isAdminBuffering ? 'Buffering (Notifying viewers)...' : 'Synchronizing...'}
+      {/* ── Buffering / Seeking / Syncing / Reconnecting Indicator ──────── */}
+      {(showBufferingIndicator || (!isLocal && isSocketReconnecting)) && (
+        <div className="absolute inset-0 flex items-center justify-center bg-black/45 backdrop-blur-xs transition-opacity z-20 pointer-events-none">
+          <div className="flex flex-col items-center gap-2.5 px-5 py-3.5 rounded-2xl bg-[#0B0D14]/85 border border-white/10 shadow-xl">
+            <RefreshCw className="w-8 h-8 text-[#60a5fa] animate-spin" aria-hidden="true" />
+            <span className="text-xs sm:text-sm font-semibold text-slate-200">
+              {isSocketReconnecting
+                ? 'Reconnecting room synchronization...'
+                : isRecoveringStream
+                  ? 'Recovering playback stream...'
+                  : isCoordinatingSeek
+                    ? 'Syncing seek across room...'
+                    : isSeekingState
+                      ? 'Seeking...'
+                      : hostBuffering
+                        ? 'Host is buffering... Please wait'
+                        : isAdminBuffering
+                          ? 'Buffering...'
+                          : 'Buffering...'}
             </span>
           </div>
         </div>
@@ -1314,8 +1763,8 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         </div>
       )}
 
-      {/* Playback Diagnostics Panel */}
-      {showDiagnostics && !usePreviewIframe && (
+      {/* Playback Diagnostics Panel (Admin-only so ordinary users do not see technical internals) */}
+      {isAdmin && showDiagnostics && !usePreviewIframe && (
         <div className="absolute top-14 right-4 z-40 w-72 rounded-2xl border border-white/[0.12] bg-[#0B0D14]/95 backdrop-blur-md p-3.5 text-[11px] text-[#cbd5e1] space-y-1.5 shadow-2xl tabular-nums">
           <div className="flex items-center justify-between border-b border-white/[0.08] pb-1.5">
             <span className="font-bold text-white flex items-center gap-1.5">
@@ -1338,6 +1787,8 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
           <div className="flex justify-between"><span>Buffer Ahead:</span><span className="text-white">{telemetry.bufferedAheadSeconds} s</span></div>
           <div className="flex justify-between"><span>Buffering Events:</span><span className="text-white">{telemetry.bufferingCount} ({telemetry.totalBufferingMs} ms)</span></div>
           <div className="flex justify-between"><span>Last Seek Latency:</span><span className="text-white">{telemetry.lastSeekLatencyMs !== null ? `${telemetry.lastSeekLatencyMs} ms` : '—'}</span></div>
+          <div className="flex justify-between"><span>Measured Drift:</span><span className="text-white">{measuredDriftMs} ms</span></div>
+          <div className="flex justify-between"><span>Clock Offset / RTT:</span><span className="text-white">{clockOffsetMs} ms / {rttMs} ms</span></div>
           {compatibilityWarning && (
             <p className="text-amber-300 text-[10px] pt-1 border-t border-white/[0.08]">{compatibilityWarning}</p>
           )}
@@ -1362,22 +1813,22 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         </div>
       )}
 
-      {/* ── Latency / Status Badge ───────────────────────────────────────── */}
+      {/* ── Status Badge ─────────────────────────────────────────────────── */}
       <div className={`absolute top-4 left-4 bg-slate-950/80 backdrop-blur-md border border-slate-800 px-3 py-1 rounded-full flex items-center gap-2 transition-opacity duration-300 ${
-        showControls && !showBufferingIndicator ? 'opacity-100' : 'opacity-0 pointer-events-none'
+        showControls && (isAdmin || !showBufferingIndicator) ? 'opacity-100' : 'opacity-0 pointer-events-none'
       }`}>
-        <span className={`w-2 h-2 rounded-full ${isPlaying ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'}`} />
+        <span className={`w-2 h-2 rounded-full ${isSocketReconnecting ? 'bg-amber-400 animate-ping' : isPlaying ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'}`} />
         <span className="text-xs text-slate-300 font-mono">
           {isAdmin
             ? (isLocal ? 'Host · Local File' : 'Host Controller')
-            : (isLocal ? `Viewer · Local · ${latencyText}` : `Viewer · ${latencyText}`)}
+            : (isSocketReconnecting ? 'Viewer · Reconnecting' : isLocal ? `Viewer · Local` : `Viewer · Synced`)}
         </span>
       </div>
 
       {/* ── Source Badge (local only) ───────────────────────────────────── */}
       {isLocal && (
         <div className={`absolute top-4 right-4 flex items-center gap-1.5 bg-slate-950/80 backdrop-blur-md border border-emerald-800/40 px-2.5 py-1 rounded-full transition-opacity duration-300 ${
-          showControls && !showBufferingIndicator ? 'opacity-100' : 'opacity-0 pointer-events-none'
+          showControls && (isAdmin || !showBufferingIndicator) ? 'opacity-100' : 'opacity-0 pointer-events-none'
         }`}>
           <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
           <span className="text-[10px] text-emerald-400 font-semibold font-mono">Local File</span>
@@ -1387,7 +1838,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       {/* ── Admin: Waiting for Participants (local only, play disabled) ──── */}
       {isAdmin && isLocal && isPlayDisabled && (
         <div className={`absolute bottom-20 left-1/2 -translate-x-1/2 flex items-center gap-2 bg-slate-950/90 backdrop-blur-md border border-blue-800/40 px-4 py-2 rounded-xl z-10 pointer-events-none transition-opacity duration-300 ${
-          showControls && !showBufferingIndicator ? 'opacity-100' : 'opacity-0 pointer-events-none'
+          showControls && (isAdmin || !showBufferingIndicator) ? 'opacity-100' : 'opacity-0 pointer-events-none'
         }`}>
           <Users className="w-3.5 h-3.5 text-blue-400" />
           <span className="text-[11px] text-blue-300 font-semibold">Waiting for all participants to be ready…</span>
@@ -1399,23 +1850,33 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         onMouseEnter={() => setIsHoveringControls(true)}
         onMouseLeave={() => setIsHoveringControls(false)}
         className={`absolute bottom-0 left-0 right-0 p-4 bg-gradient-to-t from-slate-950/90 via-slate-950/50 to-transparent transition-opacity duration-300 flex flex-col gap-3 ${
-          showControls && !showBufferingIndicator ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+          showControls && (isAdmin || !showBufferingIndicator) ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
         }`}
       >
 
         {/* Progress bar / Scrubber */}
         <div className="flex items-center gap-2.5">
-          <span className="text-xs font-mono text-[#e2e8f0] tabular-nums">{formatTime(currentTime)}</span>
+          <span className="text-xs font-mono text-[#e2e8f0] tabular-nums">
+            {formatTime(scrubPreviewTime ?? currentTime)}
+          </span>
           <input
             type="range"
             aria-label="Seek video playback timeline"
             min={0}
             max={duration || 100}
             step={0.1}
-            value={currentTime}
+            value={scrubPreviewTime ?? currentTime}
             onChange={handleScrubberChange}
-            onMouseDown={() => setIsDraggingScrubber(true)}
-            onTouchStart={() => setIsDraggingScrubber(true)}
+            onMouseDown={() => {
+              isDraggingScrubberRef.current = true;
+              setIsDraggingScrubber(true);
+            }}
+            onTouchStart={() => {
+              isDraggingScrubberRef.current = true;
+              setIsDraggingScrubber(true);
+            }}
+            onMouseUp={handleScrubberCommit}
+            onTouchEnd={handleScrubberCommit}
             disabled={!isAdmin}
             className={`w-full h-1.5 bg-[#263044] rounded-lg appearance-none cursor-pointer accent-[#e11d48] ${
               isAdmin ? 'hover:h-2 transition-all' : 'cursor-not-allowed'
@@ -1576,19 +2037,21 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
               </div>
             )}
 
-            {/* Playback Diagnostics Toggle */}
-            <Tooltip content={showDiagnostics ? 'Hide Playback Diagnostics' : 'Playback Diagnostics'}>
-              <button
-                type="button"
-                onClick={() => setShowDiagnostics(!showDiagnostics)}
-                aria-label="Toggle playback diagnostics"
-                className={`min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded-full transition-colors ${
-                  showDiagnostics ? 'text-emerald-400 bg-white/10' : 'text-[#e2e8f0] hover:bg-white/10'
-                }`}
-              >
-                <Activity className="w-4 h-4" aria-hidden="true" />
-              </button>
-            </Tooltip>
+            {/* Playback Diagnostics Toggle (Admin only) */}
+            {isAdmin && (
+              <Tooltip content={showDiagnostics ? 'Hide Playback Diagnostics' : 'Playback Diagnostics'}>
+                <button
+                  type="button"
+                  onClick={() => setShowDiagnostics(!showDiagnostics)}
+                  aria-label="Toggle playback diagnostics"
+                  className={`min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded-full transition-colors ${
+                    showDiagnostics ? 'text-emerald-400 bg-white/10' : 'text-[#e2e8f0] hover:bg-white/10'
+                  }`}
+                >
+                  <Activity className="w-4 h-4" aria-hidden="true" />
+                </button>
+              </Tooltip>
+            )}
 
             {/* Google Drive Preview Fallback Shortcut */}
             {previewFallbackUrl && !usePreviewIframe && (

@@ -13,9 +13,14 @@ export class RoomSocketClient {
   private roomCode: string;
   private clockOffsetMs = 0;
   private clockSampleCount = 0;
+  private rttMs = 0;
+  private bestRttMs = Number.POSITIVE_INFINITY;
+  private pendingPings = new Map<number, { sentPerfMs: number }>();
+  private clockPingInterval: ReturnType<typeof setInterval> | null = null;
+  private initialPingTimers: ReturnType<typeof setTimeout>[] = [];
   private onConnectCallback?: () => void;
   private onDisconnectCallback?: () => void;
-  private onClockOffsetChange?: (offsetMs: number) => void;
+  private onClockOffsetChange?: (offsetMs: number, rttMs?: number) => void;
 
   constructor(roomCode: string) {
     this.roomCode = roomCode;
@@ -25,23 +30,89 @@ export class RoomSocketClient {
     return this.clockOffsetMs;
   }
 
-  private updateClockOffsetSample(serverTimestampMs: number) {
+  getRttMs(): number {
+    return this.rttMs;
+  }
+
+  private clearClockTimers(resetCalibration = false) {
+    if (this.clockPingInterval !== null) {
+      clearInterval(this.clockPingInterval);
+      this.clockPingInterval = null;
+    }
+    for (const t of this.initialPingTimers) {
+      clearTimeout(t);
+    }
+    this.initialPingTimers = [];
+    this.pendingPings.clear();
+    if (resetCalibration) {
+      this.clockSampleCount = 0;
+      this.bestRttMs = Number.POSITIVE_INFINITY;
+    }
+  }
+
+  private updateClockOffsetSample(serverTimestampMs: number, rttMs?: number) {
     if (!Number.isFinite(serverTimestampMs) || serverTimestampMs <= 0) return;
-    const rawOffset = serverTimestampMs - Date.now();
-    if (this.clockSampleCount === 0) {
+    const hasRtt = typeof rttMs === 'number' && Number.isFinite(rttMs) && rttMs >= 0;
+    // Once RTT-calibrated CLOCK_PONG samples are established, ignore coarse 1-way broadcast timestamps.
+    if (!hasRtt && Number.isFinite(this.bestRttMs)) {
+      return;
+    }
+
+    const oneWayEstimate = hasRtt ? rttMs / 2 : 0;
+    const rawOffset = serverTimestampMs + oneWayEstimate - Date.now();
+    const prevBestRtt = this.bestRttMs;
+
+    if (hasRtt) {
+      // Reject high-RTT outlier spikes once we have at least one sample
+      if (this.clockSampleCount >= 1 && Number.isFinite(prevBestRtt) && rttMs > Math.max(400, prevBestRtt * 3)) {
+        return;
+      }
+      this.rttMs = Math.round(rttMs);
+      if (rttMs < this.bestRttMs) {
+        this.bestRttMs = rttMs;
+      }
+    }
+
+    const replaceStartupSpike =
+      hasRtt &&
+      Number.isFinite(prevBestRtt) &&
+      ((prevBestRtt > 250 && rttMs <= prevBestRtt * 0.5) ||
+        (prevBestRtt > 150 && rttMs < prevBestRtt && rttMs <= 100));
+    const firstRttSample = hasRtt && !Number.isFinite(prevBestRtt);
+
+    if (this.clockSampleCount === 0 || firstRttSample || replaceStartupSpike) {
       this.clockOffsetMs = Math.round(rawOffset);
     } else {
-      this.clockOffsetMs = Math.round(this.clockOffsetMs * 0.8 + rawOffset * 0.2);
+      const weight = hasRtt ? (rttMs < prevBestRtt ? 0.6 : 0.3) : 0.15;
+      this.clockOffsetMs = Math.round(this.clockOffsetMs * (1 - weight) + rawOffset * weight);
     }
     this.clockSampleCount += 1;
-    this.onClockOffsetChange?.(this.clockOffsetMs);
+    this.onClockOffsetChange?.(this.clockOffsetMs, this.rttMs);
+  }
+
+  sendClockPing() {
+    if (!this.client?.connected) return;
+    const clientSendMs = Date.now();
+    const perfNow = typeof performance !== 'undefined' ? performance.now() : clientSendMs;
+    this.pendingPings.set(clientSendMs, { sentPerfMs: perfNow });
+    if (this.pendingPings.size > 12) {
+      const oldest = this.pendingPings.keys().next().value;
+      if (oldest !== undefined) this.pendingPings.delete(oldest);
+    }
+    this.client.publish({
+      destination: `/app/room/${this.roomCode}/sync`,
+      body: JSON.stringify({
+        action: 'CLOCK_PING',
+        clientSendMs,
+      }),
+    });
   }
 
   connect(
     callbacks: {
       onConnect?: () => void;
       onDisconnect?: () => void;
-      onClockOffsetChange?: (offsetMs: number) => void;
+      onClockOffsetChange?: (offsetMs: number, rttMs?: number) => void;
       onSync?: (message: any) => void;
       onChat?: (message: any) => void;
       onParticipants?: (members: string[]) => void;
@@ -86,6 +157,7 @@ export class RoomSocketClient {
     });
 
     this.client.onConnect = (frame) => {
+      this.clearClockTimers(true);
       const serverTimeHdr = Number(frame.headers?.['server-time'] || frame.headers?.['server-timestamp']);
       if (Number.isFinite(serverTimeHdr) && serverTimeHdr > 0) {
         this.updateClockOffsetSample(serverTimeHdr);
@@ -96,7 +168,19 @@ export class RoomSocketClient {
       if (callbacks.onSync) {
         this.client?.subscribe(`/topic/room/${this.roomCode}/sync`, (message: IMessage) => {
           const parsed = JSON.parse(message.body);
-          if (typeof parsed?.serverTimestamp === 'number') {
+          if (parsed?.action === 'CLOCK_PONG') {
+            const sentMs = Number(parsed?.clientSendMs);
+            const pingEntry = Number.isFinite(sentMs) ? this.pendingPings.get(sentMs) : undefined;
+            if (pingEntry) {
+              this.pendingPings.delete(sentMs);
+              const nowPerf = typeof performance !== 'undefined' ? performance.now() : Date.now();
+              const measuredRtt = Math.max(0, nowPerf - pingEntry.sentPerfMs);
+              const serverRecv = Number(parsed?.serverRecvMs || parsed?.serverTimestamp);
+              this.updateClockOffsetSample(serverRecv, measuredRtt);
+            }
+            return;
+          }
+          if (typeof parsed?.serverTimestamp === 'number' && !parsed?.clientSendMs) {
             this.updateClockOffsetSample(parsed.serverTimestamp);
           }
           callbacks.onSync?.(parsed);
@@ -178,16 +262,28 @@ export class RoomSocketClient {
         });
       }
 
+      // Calibrate clock RTT BEFORE SYNC_REQUEST / JOIN so MongoDB roster queries during /join
+      // do not inflate initial CLOCK_PING round-trip time, and re-sample after startup settles.
+      this.sendClockPing();
+
       if (this.onConnectCallback) this.onConnectCallback();
 
       // Send initial JOIN notice to trigger participants list update & JOIN announcement
       this.client?.publish({
         destination: `/app/room/${this.roomCode}/join`,
       });
+
+      this.initialPingTimers.push(
+        setTimeout(() => this.sendClockPing(), 1500),
+        setTimeout(() => this.sendClockPing(), 3500),
+        setTimeout(() => this.sendClockPing(), 6000)
+      );
+      this.clockPingInterval = setInterval(() => this.sendClockPing(), 8000);
     };
 
     this.client.onDisconnect = () => {
       console.log('Disconnected from Stomp broker');
+      this.clearClockTimers();
       if (this.onDisconnectCallback) this.onDisconnectCallback();
     };
 
@@ -205,6 +301,7 @@ export class RoomSocketClient {
       | 'PLAY'
       | 'PAUSE'
       | 'SEEK'
+      | 'SEEK_ACK'
       | 'CHANGE_VIDEO'
       | 'VIDEO_SELECTED'
       | 'SYNC_REQUEST'
@@ -220,6 +317,15 @@ export class RoomSocketClient {
     extra?: {
       playbackRate?: number;
       playing?: boolean;
+      wasPlaying?: boolean;
+      coordinatedSeek?: boolean;
+      operationId?: string;
+      playbackRevision?: number;
+      scheduledStartAt?: number;
+      mediaId?: string;
+      seekDurationMs?: number;
+      bufferedAhead?: number;
+      ready?: boolean;
       provider?: string;
       fileId?: string;
       quality?: string;
@@ -236,6 +342,36 @@ export class RoomSocketClient {
           videoId,
           clientTime: Date.now(),
           ...(extra || {}),
+        }),
+      });
+    }
+  }
+
+  sendSeekAck(params: {
+    operationId: string;
+    playbackRevision: number;
+    currentTime: number;
+    seekDurationMs?: number;
+    bufferedAhead?: number;
+  }) {
+    this.sendPlaybackSync('SEEK_ACK', params.currentTime, undefined, {
+      operationId: params.operationId,
+      playbackRevision: params.playbackRevision,
+      seekDurationMs: params.seekDurationMs,
+      bufferedAhead: params.bufferedAhead,
+      ready: true,
+    });
+  }
+
+  sendPlaybackMetrics(metrics: Record<string, number>) {
+    if (this.client?.connected) {
+      this.client.publish({
+        destination: `/app/room/${this.roomCode}/sync`,
+        body: JSON.stringify({
+          action: 'PLAYBACK_METRICS',
+          clockOffsetMs: this.clockOffsetMs,
+          rttMs: this.rttMs,
+          ...metrics,
         }),
       });
     }
@@ -309,6 +445,7 @@ export class RoomSocketClient {
   }
 
   disconnect() {
+    this.clearClockTimers();
     if (this.client) {
       // Notify other room members we are leaving
       if (this.client.connected) {

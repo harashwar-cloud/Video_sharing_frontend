@@ -94,30 +94,43 @@ describe('googleDriveHelpers & playback URL resolution', () => {
     );
   });
 
-  it('computes tiered drift correction rules cleanly', () => {
-    // <300ms -> no adjustment
-    const small = computeSyncAdjustment(50.1, 50.25, true);
-    assert.equal(small.type, 'none');
+  it('computes configurable tiered drift correction rules and keyframe seek cooldown cleanly', () => {
+    // Default Phase 7 thresholds: <100ms -> none, 100..300ms -> gentle rate, >300ms -> seek
+    const withinDeadband = computeSyncAdjustment(50.1, 50.16, true);
+    assert.equal(withinDeadband.type, 'none');
 
-    // 300ms..1000ms while playing -> gentle rate nudge
-    const mediumAhead = computeSyncAdjustment(50.6, 50.0, true);
-    assert.equal(mediumAhead.type, 'rate');
-    if (mediumAhead.type === 'rate') {
-      assert.ok(mediumAhead.rateMultiplier < 1.0);
+    const rateAhead = computeSyncAdjustment(50.24, 50.0, true);
+    assert.equal(rateAhead.type, 'rate');
+    if (rateAhead.type === 'rate') {
+      assert.ok(rateAhead.rateMultiplier < 1.0 && rateAhead.rateMultiplier >= 0.94);
     }
 
-    const mediumBehind = computeSyncAdjustment(50.0, 50.55, true);
-    assert.equal(mediumBehind.type, 'rate');
-    if (mediumBehind.type === 'rate') {
-      assert.ok(mediumBehind.rateMultiplier > 1.0);
+    const rateBehind = computeSyncAdjustment(50.0, 50.22, true);
+    assert.equal(rateBehind.type, 'rate');
+    if (rateBehind.type === 'rate') {
+      assert.ok(rateBehind.rateMultiplier > 1.0 && rateBehind.rateMultiplier <= 1.06);
     }
 
-    // >1000ms -> seek directly
-    const large = computeSyncAdjustment(50.0, 52.5, true);
-    assert.equal(large.type, 'seek');
-    if (large.type === 'seek') {
-      assert.equal(large.targetTime, 52.5);
+    const seekOver300ms = computeSyncAdjustment(50.0, 50.65, true);
+    assert.equal(seekOver300ms.type, 'seek');
+    if (seekOver300ms.type === 'seek') {
+      assert.equal(seekOver300ms.targetTime, 50.65);
     }
+
+    // Inside keyframe settling cooldown (<2500ms after previous seek) and <1200ms drift -> smooth rate instead of seek loop
+    const now = 1_700_000_000_000;
+    const keyframeGrace = computeSyncAdjustment(50.0, 50.55, true, {
+      lastCorrectiveSeekAtMs: now - 800,
+      nowMs: now,
+    });
+    assert.equal(keyframeGrace.type, 'rate');
+
+    // Configurable threshold overrides work cleanly
+    const relaxed = computeSyncAdjustment(50.0, 50.25, true, {
+      noCorrectionMs: 300,
+      rateCorrectionMaxMs: 1000,
+    });
+    assert.equal(relaxed.type, 'none');
   });
 
   it('builds playable URLs correctly for Range streams, adaptive HLS manifests, direct URLs, and preview fallbacks', () => {

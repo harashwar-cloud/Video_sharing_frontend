@@ -169,6 +169,9 @@ export const Room: React.FC = () => {
 
   // Real-time synchronization state
   const [clockOffsetMs, setClockOffsetMs] = useState<number>(0);
+  const [socketRttMs, setSocketRttMs] = useState<number>(0);
+  const [isSocketReconnecting, setIsSocketReconnecting] = useState<boolean>(false);
+  const hasConnectedWsOnceRef = useRef<boolean>(false);
   const [roomEnded, setRoomEnded] = useState<boolean>(false);
   const [syncState, setSyncState] = useState<{
     action:
@@ -188,7 +191,14 @@ export const Room: React.FC = () => {
     duration?: number;
     updatedAt: number;
     syncSeq?: number;
+    playbackRevision?: number;
+    operationId?: string | null;
+    scheduledStartAt?: number | null;
+    awaitingSeekAck?: boolean;
+    willResume?: boolean;
+    reason?: string;
     controllerUsername?: string;
+    isController?: boolean;
     sender?: string;
     targetUsername?: string;
   } | undefined>(undefined);
@@ -252,6 +262,15 @@ export const Room: React.FC = () => {
     driveProviderRef.current = new GoogleDrivePlaybackProvider();
   }
   const [drivePlayback, setDrivePlayback] = useState<ResolvedPlaybackDescriptor | null>(null);
+  const seededDriveFileIdRef = useRef<string | null>(null);
+  const seededDriveRetryRef = useRef<number>(0);
+  const driveSelectionInFlightFileIdRef = useRef<string | null>(null);
+  const activeRoomVideoRef = useRef<{ id: string | null; driveFileId: string | null }>({
+    id: null,
+    driveFileId: null,
+  });
+  const lastRoomVideoRefreshAtRef = useRef<number>(0);
+  const cachedPublicStreamUrlRef = useRef<{ key: string; url: string } | null>(null);
   const [drivePlaybackLoading, setDrivePlaybackLoading] = useState(false);
   const [drivePlaybackError, setDrivePlaybackError] = useState<string | null>(null);
   const [driveConnectNeeded, setDriveConnectNeeded] = useState(false);
@@ -331,8 +350,13 @@ export const Room: React.FC = () => {
   const currentVideoId = room?.currentVideo?.id;
   const currentVideoDriveFileId = room?.currentVideo?.driveFileId;
   const currentVideoSource = room?.currentVideo?.source;
+  activeRoomVideoRef.current = {
+    id: currentVideoId != null ? String(currentVideoId) : null,
+    driveFileId: currentVideoDriveFileId ? String(currentVideoDriveFileId) : null,
+  };
   useEffect(() => {
     if (!roomJoined || currentVideoSource !== 'drive' || !currentVideoDriveFileId) {
+      seededDriveFileIdRef.current = null;
       setDrivePlayback(null);
       setDrivePlaybackLoading(false);
       setDrivePlaybackError(null);
@@ -342,6 +366,19 @@ export const Room: React.FC = () => {
       }
       return;
     }
+
+    if (
+      (seededDriveFileIdRef.current === currentVideoDriveFileId &&
+        seededDriveRetryRef.current === drivePlaybackRetryNonce &&
+        driveProviderRef.current?.getActiveSessionId()) ||
+      driveSelectionInFlightFileIdRef.current === currentVideoDriveFileId
+    ) {
+      setDrivePlaybackLoading(false);
+      setDrivePlaybackError(null);
+      setDriveConnectNeeded(false);
+      return;
+    }
+    seededDriveFileIdRef.current = null;
 
     let cancelled = false;
     setDrivePlaybackLoading(true);
@@ -361,6 +398,14 @@ export const Room: React.FC = () => {
         if (cancelled) return;
         const msg = err instanceof Error ? err.message : String(err || '');
         const lower = msg.toLowerCase();
+        const errName = err instanceof Error ? err.name : '';
+        const isSupersededBySeed =
+          (errName === 'AbortError' || errName === 'CanceledError' || lower.includes('abort')) &&
+          seededDriveFileIdRef.current === currentVideoDriveFileId &&
+          Boolean(driveProviderRef.current?.getActiveSessionId());
+        if (isSupersededBySeed) {
+          return;
+        }
         if (
           lower.includes('connect') ||
           lower.includes('revoked') ||
@@ -401,7 +446,15 @@ export const Room: React.FC = () => {
 
   useEffect(() => {
     if (!roomJoined || currentVideoSource !== 'public_library' || !currentVideoId) {
+      cachedPublicStreamUrlRef.current = null;
       setPublicLibraryStreamUrl(null);
+      setPublicLibraryLoading(false);
+      setPublicLibraryError(null);
+      return;
+    }
+    const cacheKey = `${String(currentVideoId)}:${publicLibraryRetryNonce}`;
+    if (cachedPublicStreamUrlRef.current?.key === cacheKey) {
+      setPublicLibraryStreamUrl(cachedPublicStreamUrlRef.current.url);
       setPublicLibraryLoading(false);
       setPublicLibraryError(null);
       return;
@@ -409,9 +462,11 @@ export const Room: React.FC = () => {
     const existingDownloadUrl = room?.currentVideo?.downloadUrl || '';
     if (existingDownloadUrl && existingDownloadUrl.includes('pb=') && publicLibraryRetryNonce === 0) {
       const apiBase = (import.meta.env?.VITE_API_URL || '').replace(/\/$/, '').replace(/\/api$/, '');
-      setPublicLibraryStreamUrl(
-        existingDownloadUrl.startsWith('http') ? existingDownloadUrl : `${apiBase}${existingDownloadUrl}`
-      );
+      const full = existingDownloadUrl.startsWith('http')
+        ? existingDownloadUrl
+        : `${apiBase}${existingDownloadUrl}`;
+      cachedPublicStreamUrlRef.current = { key: cacheKey, url: full };
+      setPublicLibraryStreamUrl(full);
       setPublicLibraryLoading(false);
       setPublicLibraryError(null);
       return;
@@ -425,6 +480,7 @@ export const Room: React.FC = () => {
         if (cancelled) return;
         const apiBase = (import.meta.env?.VITE_API_URL || '').replace(/\/$/, '').replace(/\/api$/, '');
         const full = res.streamUrl.startsWith('http') ? res.streamUrl : `${apiBase}${res.streamUrl}`;
+        cachedPublicStreamUrlRef.current = { key: cacheKey, url: full };
         setPublicLibraryStreamUrl(full);
       })
       .catch((err: unknown) => {
@@ -727,7 +783,14 @@ export const Room: React.FC = () => {
           duration: roomDuration > 0 ? roomDuration : undefined,
           playbackRate: Number(pbState.playbackRate || 1),
           updatedAt: Number.isFinite(parsedUpdatedAt) ? parsedUpdatedAt : Date.now(),
-          syncSeq: typeof pbState.syncSeq === 'number' ? pbState.syncSeq : 0,
+          syncSeq: typeof pbState.playbackRevision === 'number'
+            ? pbState.playbackRevision
+            : (typeof pbState.syncSeq === 'number' ? pbState.syncSeq : 0),
+          playbackRevision: typeof pbState.playbackRevision === 'number'
+            ? pbState.playbackRevision
+            : (typeof pbState.syncSeq === 'number' ? pbState.syncSeq : 0),
+          operationId: typeof pbState.operationId === 'string' ? pbState.operationId : null,
+          scheduledStartAt: typeof pbState.scheduledStartAt === 'number' ? pbState.scheduledStartAt : null,
           controllerUsername:
             typeof pbState.controllerUsername === 'string' ? pbState.controllerUsername : undefined,
         });
@@ -833,16 +896,58 @@ export const Room: React.FC = () => {
     const socketClient = new RoomSocketClient(roomCode);
     socketClientRef.current = socketClient;
 
+    const refreshRoomVideoIfChanged = (force = false) => {
+      const nowMs = Date.now();
+      if (!force && nowMs - lastRoomVideoRefreshAtRef.current < 1500) {
+        return;
+      }
+      lastRoomVideoRefreshAtRef.current = nowMs;
+      api
+        .getRoomDetails(roomCode)
+        .then((fetched) => {
+          setRoom((prev: any) => {
+            if (!prev) return fetched;
+            const prevId = prev.currentVideo?.id != null ? String(prev.currentVideo.id) : null;
+            const prevFile = prev.currentVideo?.driveFileId ? String(prev.currentVideo.driveFileId) : null;
+            const nextId = fetched?.currentVideo?.id != null ? String(fetched.currentVideo.id) : null;
+            const nextFile = fetched?.currentVideo?.driveFileId ? String(fetched.currentVideo.driveFileId) : null;
+            if (prevId === nextId && prevFile === nextFile) {
+              return prev;
+            }
+            if (nextFile && nextFile !== seededDriveFileIdRef.current) {
+              seededDriveFileIdRef.current = null;
+            }
+            return fetched;
+          });
+        })
+        .catch(() => {});
+    };
+
     socketClient.connect({
       onConnect: () => {
         console.log('WS Connection complete');
+        const wasReconnect = hasConnectedWsOnceRef.current;
+        hasConnectedWsOnceRef.current = true;
+        setIsSocketReconnecting(false);
         setClockOffsetMs(socketClient.getClockOffsetMs());
+        setSocketRttMs(socketClient.getRttMs());
         socketClient.sendSyncRequest();
+        if (wasReconnect) {
+          refreshRoomVideoIfChanged(true);
+        }
       },
-      onClockOffsetChange: (offsetMs) => {
+      onClockOffsetChange: (offsetMs, nextRttMs) => {
         setClockOffsetMs(offsetMs);
+        if (typeof nextRttMs === 'number' && Number.isFinite(nextRttMs)) {
+          setSocketRttMs(nextRttMs);
+        }
       },
-      onDisconnect: () => { console.log('WS Disconnected'); },
+      onDisconnect: () => {
+        console.log('WS Disconnected');
+        if (hasConnectedWsOnceRef.current) {
+          setIsSocketReconnecting(true);
+        }
+      },
       onSync: (msg) => {
         if (msg.type === 'VIEWER_READY_STATUS') {
           setViewerReadyStatus(msg);
@@ -853,7 +958,21 @@ export const Room: React.FC = () => {
           return;
         }
         if (msg.action === 'CHANGE_VIDEO' || msg.action === 'VIDEO_SELECTED') {
-          api.getRoomDetails(roomCode).then(setRoom).catch(() => {});
+          const incomingFileId =
+            typeof (msg.fileId ?? msg.file_id ?? msg.video?.driveFileId) === 'string'
+              ? String(msg.fileId ?? msg.file_id ?? msg.video?.driveFileId)
+              : null;
+          if (
+            incomingFileId !== seededDriveFileIdRef.current &&
+            incomingFileId !== driveSelectionInFlightFileIdRef.current
+          ) {
+            seededDriveFileIdRef.current = null;
+          }
+          if (msg.video && typeof msg.video === 'object') {
+            setRoom((prev: any) => (prev ? { ...prev, currentVideo: msg.video } : prev));
+          } else {
+            refreshRoomVideoIfChanged(true);
+          }
           setSyncState({
             action: msg.action,
             playing: false,
@@ -862,6 +981,9 @@ export const Room: React.FC = () => {
             playbackRate: Number(msg.playbackRate || 1),
             updatedAt: Number(msg.serverTimestamp || Date.now()),
             syncSeq: typeof msg.syncSeq === 'number' ? msg.syncSeq : undefined,
+            playbackRevision: typeof msg.playbackRevision === 'number' ? msg.playbackRevision : undefined,
+            operationId: typeof msg.operationId === 'string' ? msg.operationId : null,
+            scheduledStartAt: null,
             controllerUsername:
               typeof msg.controllerUsername === 'string'
                 ? msg.controllerUsername
@@ -872,24 +994,57 @@ export const Room: React.FC = () => {
           return;
         }
         if (
-          msg.action === 'BUFFERING' ||
           msg.action === 'QUALITY_CHANGED' ||
+          msg.action === 'CLOCK_PONG' ||
+          msg.action === 'PLAYBACK_METRICS' ||
           (msg.action === 'PLAYBACK_ERROR' && msg.isController === false)
         ) {
+          return;
+        }
+        if (msg.action === 'BUFFERING' && msg.isController === false) {
           return;
         }
         // Only the participant who requested SYNC_STATE should apply it; never rewind/interrupt other watchers.
         if (msg.action === 'SYNC_STATE' && msg.targetUsername && username && msg.targetUsername !== username) {
           return;
         }
+        if (msg.action === 'SYNC_STATE' || msg.action === 'TIME_HEARTBEAT') {
+          const incomingMediaId = msg.mediaId != null ? String(msg.mediaId) : null;
+          const incomingFileId =
+            typeof (msg.fileId ?? msg.file_id) === 'string' && (msg.fileId ?? msg.file_id)
+              ? String(msg.fileId ?? msg.file_id)
+              : null;
+          const localVid = activeRoomVideoRef.current;
+          const mediaMismatch = Boolean(incomingMediaId && incomingMediaId !== localVid.id);
+          const fileMismatch = Boolean(incomingFileId && incomingFileId !== localVid.driveFileId);
+          if (mediaMismatch || fileMismatch) {
+            refreshRoomVideoIfChanged();
+          }
+        }
         setSyncState((prev) => {
-          const incomingSeq = typeof msg.syncSeq === 'number' ? msg.syncSeq : undefined;
-          if (!shouldAcceptSyncSequence(prev?.syncSeq, incomingSeq, msg.action)) {
+          const incomingSeq =
+            typeof msg.playbackRevision === 'number'
+              ? msg.playbackRevision
+              : (typeof msg.syncSeq === 'number' ? msg.syncSeq : undefined);
+          const incomingOpId = typeof msg.operationId === 'string' ? msg.operationId : null;
+          if (
+            !shouldAcceptSyncSequence(
+              prev?.syncSeq,
+              incomingSeq,
+              msg.action,
+              prev?.operationId,
+              incomingOpId,
+              prev?.action
+            )
+          ) {
             return prev;
           }
           let playing: boolean;
-          if (msg.action === 'PLAY') playing = true;
-          else if (
+          if (msg.action === 'BUFFERING') {
+            playing = prev?.playing ?? true;
+          } else if (msg.action === 'PLAY') {
+            playing = true;
+          } else if (
             msg.action === 'PAUSE' ||
             msg.action === 'VIDEO_ENDED' ||
             msg.action === 'ERROR' ||
@@ -921,7 +1076,15 @@ export const Room: React.FC = () => {
               typeof msg.playbackRate === 'number' ? msg.playbackRate : (prev?.playbackRate ?? 1),
             updatedAt: Number(msg.serverTimestamp || Date.now()),
             syncSeq: incomingSeq ?? prev?.syncSeq,
+            playbackRevision: incomingSeq ?? prev?.playbackRevision,
+            operationId: incomingOpId ?? prev?.operationId ?? null,
+            scheduledStartAt:
+              typeof msg.scheduledStartAt === 'number' ? msg.scheduledStartAt : null,
+            awaitingSeekAck: Boolean(msg.awaitingSeekAck),
+            willResume: Boolean(msg.willResume),
+            reason: typeof msg.reason === 'string' ? msg.reason : undefined,
             controllerUsername: nextCtrl,
+            isController: typeof msg.isController === 'boolean' ? msg.isController : undefined,
             sender: typeof msg.sender === 'string' ? msg.sender : undefined,
             targetUsername: typeof msg.targetUsername === 'string' ? msg.targetUsername : undefined,
           };
@@ -1283,7 +1446,16 @@ export const Room: React.FC = () => {
       | 'VIDEO_ENDED'
       | 'QUALITY_CHANGED',
     time: number,
-    extra?: { playbackRate?: number; playing?: boolean; quality?: string; reason?: string; duration?: number }
+    extra?: {
+      playbackRate?: number;
+      playing?: boolean;
+      quality?: string;
+      reason?: string;
+      duration?: number;
+      coordinatedSeek?: boolean;
+      wasPlaying?: boolean;
+      operationId?: string;
+    }
   ) => {
     if (!hasRoomFullAccess && action !== 'BUFFERING' && action !== 'QUALITY_CHANGED') {
       return;
@@ -1293,6 +1465,7 @@ export const Room: React.FC = () => {
       ...extra,
       provider: vid?.source === 'drive' ? 'google_drive' : vid?.source,
       fileId: vid?.source === 'public_library' ? undefined : vid?.driveFileId,
+      mediaId: vid?.id ? String(vid.id) : undefined,
     });
   };
 
@@ -1301,21 +1474,38 @@ export const Room: React.FC = () => {
       const selectedItem = videoLibrary.find((v) => String(v.id) === String(videoId));
       setDriveSharingNotice(null);
       if (selectedItem?.source === 'drive' && selectedItem?.driveFileId) {
-        const res = await api.selectRoomDriveVideo(roomCode, selectedItem.driveFileId, false);
-        setRoom(res.room);
-        setDriveSharingNotice(res.sharingNotice || null);
-        setShowVideoModal(false);
-        socketClientRef.current?.sendPlaybackSync('VIDEO_SELECTED', 0, res.room?.currentVideo?.id, {
-          provider: 'google_drive',
-          fileId: selectedItem.driveFileId,
-        });
+        const targetFileId = String(selectedItem.driveFileId);
+        let seededHostPlayback = false;
+        let selectionSucceeded = false;
+        driveSelectionInFlightFileIdRef.current = targetFileId;
+        try {
+          const res = await api.selectRoomDriveVideo(roomCode, targetFileId, false);
+          if (res.hostPlayback && driveProviderRef.current) {
+            seededDriveFileIdRef.current = res.hostPlayback.fileId ?? null;
+            seededDriveRetryRef.current = drivePlaybackRetryNonce;
+            setDrivePlayback(driveProviderRef.current.seedSession(res.hostPlayback));
+            setDrivePlaybackError(null);
+            setDrivePlaybackLoading(false);
+            seededHostPlayback = true;
+          }
+          setRoom(res.room);
+          selectionSucceeded = true;
+          setDriveSharingNotice(res.sharingNotice || null);
+          setShowVideoModal(false);
+        } finally {
+          if (driveSelectionInFlightFileIdRef.current === targetFileId) {
+            driveSelectionInFlightFileIdRef.current = null;
+          }
+          if (selectionSucceeded && !seededHostPlayback) {
+            setDrivePlaybackRetryNonce((n) => n + 1);
+          }
+        }
         return;
       }
 
-      await api.changeVideo(roomCode, videoId);
-      socketClientRef.current?.sendPlaybackSync('CHANGE_VIDEO', 0, videoId);
+      const updatedRoom = await api.changeVideo(roomCode, videoId);
+      setRoom(updatedRoom);
       setShowVideoModal(false);
-      await loadRoomInfo(undefined, undefined, { silent: true });
 
       // Automatically trigger local file selection ONLY for local verified files
       if (hasRoomFullAccess && selectedItem?.source === 'local') {
@@ -1336,19 +1526,33 @@ export const Room: React.FC = () => {
     options: { preferPublic: boolean }
   ) => {
     setSelectingDriveFileId(video.fileId);
+    driveSelectionInFlightFileIdRef.current = video.fileId;
+    let seededHostPlayback = false;
+    let selectionSucceeded = false;
     try {
       const res = await api.selectRoomDriveVideo(roomCode, video.fileId, options.preferPublic);
+      if (res.hostPlayback && driveProviderRef.current) {
+        seededDriveFileIdRef.current = res.hostPlayback.fileId ?? null;
+        seededDriveRetryRef.current = drivePlaybackRetryNonce;
+        setDrivePlayback(driveProviderRef.current.seedSession(res.hostPlayback));
+        setDrivePlaybackError(null);
+        setDrivePlaybackLoading(false);
+        seededHostPlayback = true;
+      }
       setRoom(res.room);
+      selectionSucceeded = true;
       setDriveSharingNotice(res.sharingNotice || null);
       setShowVideoModal(false);
       setVideoModalView('options');
-      socketClientRef.current?.sendPlaybackSync('VIDEO_SELECTED', 0, res.room?.currentVideo?.id, {
-        provider: 'google_drive',
-        fileId: video.fileId,
-      });
     } catch (err: unknown) {
       alert(formatDriveUserError(err, 'Could not load that Google Drive video in this room.'));
     } finally {
+      if (driveSelectionInFlightFileIdRef.current === video.fileId) {
+        driveSelectionInFlightFileIdRef.current = null;
+      }
+      if (selectionSucceeded && !seededHostPlayback) {
+        setDrivePlaybackRetryNonce((n) => n + 1);
+      }
       setSelectingDriveFileId(null);
     }
   };
@@ -1982,6 +2186,8 @@ export const Room: React.FC = () => {
               isAdmin={hasRoomFullAccess}
               isHeartbeatEmitter={hasRoomFullAccess && (!activeControllerUsername || activeControllerUsername === username)}
               clockOffsetMs={clockOffsetMs}
+              rttMs={socketRttMs}
+              isSocketReconnecting={isSocketReconnecting}
               currentUsername={username}
               videoSource="drive"
               isPlayDisabled={!hasRoomFullAccess}
@@ -1991,11 +2197,16 @@ export const Room: React.FC = () => {
               previewFallbackUrl={drivePlayback.session.previewUrl}
               compatibilityWarning={drivePlayback.compatibilityMessage}
               initialPlaybackMethod={drivePlayback.session.playbackMethod}
-              onRetry={() => setDrivePlaybackRetryNonce((n) => n + 1)}
+              onRetry={() => {
+                seededDriveFileIdRef.current = null;
+                setDrivePlaybackRetryNonce((n) => n + 1);
+              }}
               onQualityChange={(qualityLabel) =>
                 handlePlaybackChange('QUALITY_CHANGED', 0, { quality: qualityLabel })
               }
               onPlaybackChange={handlePlaybackChange}
+              onSeekAck={(ack) => socketClientRef.current?.sendSeekAck(ack)}
+              onTelemetrySample={(metrics) => socketClientRef.current?.sendPlaybackMetrics(metrics)}
               syncState={syncState}
             />
           ) : null}
@@ -2073,6 +2284,8 @@ export const Room: React.FC = () => {
             isAdmin={hasRoomFullAccess}
             isHeartbeatEmitter={hasRoomFullAccess && (!activeControllerUsername || activeControllerUsername === username)}
             clockOffsetMs={clockOffsetMs}
+            rttMs={socketRttMs}
+            isSocketReconnecting={isSocketReconnecting}
             currentUsername={username}
             videoSource="remote"
             isPlayDisabled={!hasRoomFullAccess}
@@ -2082,6 +2295,8 @@ export const Room: React.FC = () => {
               }
             }}
             onPlaybackChange={handlePlaybackChange}
+            onSeekAck={(ack) => socketClientRef.current?.sendSeekAck(ack)}
+            onTelemetrySample={(metrics) => socketClientRef.current?.sendPlaybackMetrics(metrics)}
             syncState={syncState}
           />
           <div className="rounded-2xl bg-[var(--mb-bg-surface)] border border-[var(--mb-border-subtle)] p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4">
@@ -2125,6 +2340,8 @@ export const Room: React.FC = () => {
                 isAdmin={hasRoomFullAccess}
                 isHeartbeatEmitter={hasRoomFullAccess && (!activeControllerUsername || activeControllerUsername === username)}
                 clockOffsetMs={clockOffsetMs}
+                rttMs={socketRttMs}
+                isSocketReconnecting={isSocketReconnecting}
                 currentUsername={username}
                 videoSource={
                   vid?.source === 'local'
@@ -2137,6 +2354,7 @@ export const Room: React.FC = () => {
                   hasRoomFullAccess ? (viewerReadyStatus ? !viewerReadyStatus.allReady : true) : true
                 }
                 onPlaybackChange={handlePlaybackChange}
+                onSeekAck={(ack) => socketClientRef.current?.sendSeekAck(ack)}
                 syncState={syncState}
               />
             </motion.div>

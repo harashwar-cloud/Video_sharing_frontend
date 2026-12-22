@@ -46,11 +46,39 @@ test('estimateCalibratedTargetTime cancels client-server clock skew accurately',
   });
   assert.equal(paused.targetTime, 42.5);
   assert.equal(paused.latencyMs, 0);
+  assert.equal(paused.waitingForScheduledStart, false);
+
+  // Coordinated scheduledStartAt future timestamp holds position until scheduled epoch arrives
+  const pendingStart = estimateCalibratedTargetTime({
+    currentTime: 120.0,
+    playing: true,
+    updatedAtMs: serverUpdateAt,
+    scheduledStartAt: serverUpdateAt + 300,
+    clockOffsetMs: 0,
+    nowMs: serverUpdateAt + 100,
+  });
+  assert.equal(pendingStart.waitingForScheduledStart, true);
+  assert.equal(pendingStart.scheduledDelayMs, 200);
+  assert.equal(pendingStart.targetTime, 120.0);
+
+  // Once scheduledStartAt passes, elapsed advances strictly from scheduledStartAt
+  const afterStart = estimateCalibratedTargetTime({
+    currentTime: 120.0,
+    playing: true,
+    updatedAtMs: serverUpdateAt,
+    scheduledStartAt: serverUpdateAt + 300,
+    clockOffsetMs: 0,
+    nowMs: serverUpdateAt + 1300,
+  });
+  assert.equal(afterStart.waitingForScheduledStart, false);
+  assert.ok(Math.abs(afterStart.targetTime - 121.0) < 1e-6);
 });
 
 test('shouldAcceptSyncSequence and shouldPreserveSelectedLocalVideo prevent regressions and self-wipe', () => {
   assert.equal(shouldAcceptSyncSequence(5, 6, 'PLAY'), true);
   assert.equal(shouldAcceptSyncSequence(5, 4, 'PAUSE'), false);
+  assert.equal(shouldAcceptSyncSequence(5, 5, 'SEEK', 'op-a', 'op-a', 'SEEK'), false);
+  assert.equal(shouldAcceptSyncSequence(5, 5, 'PLAY', 'op-a', 'op-a', 'SEEK'), true);
   // Explicit SYNC_STATE always allowed to re-baseline state
   assert.equal(shouldAcceptSyncSequence(5, 2, 'SYNC_STATE'), true);
 
