@@ -55,7 +55,10 @@ export class ApiError extends Error {
   requiresPassword?: boolean;
   requiresVerification?: boolean;
   email?: string;
+  maskedEmail?: string;
+  pendingToken?: string;
   retryAfter?: number;
+  attemptsRemaining?: number;
   detail?: string;
   code?: string;
   action?: AuthRecoveryAction | string;
@@ -69,7 +72,10 @@ export class ApiError extends Error {
     extra?: {
       requiresVerification?: boolean;
       email?: string;
+      maskedEmail?: string;
+      pendingToken?: string;
       retryAfter?: number;
+      attemptsRemaining?: number;
       code?: string;
       action?: AuthRecoveryAction | string;
       authProvider?: string;
@@ -82,11 +88,84 @@ export class ApiError extends Error {
     this.detail = detail;
     this.requiresVerification = extra?.requiresVerification;
     this.email = extra?.email;
+    this.maskedEmail = extra?.maskedEmail;
+    this.pendingToken = extra?.pendingToken;
     this.retryAfter = extra?.retryAfter;
+    this.attemptsRemaining = extra?.attemptsRemaining;
     this.code = extra?.code;
     this.action = extra?.action;
     this.authProvider = extra?.authProvider;
   }
+}
+
+export interface PendingVerificationState {
+  email: string;
+  maskedEmail: string;
+  pendingToken: string | null;
+  newEmailInput: string;
+  expirySeconds: number | null;
+  cooldown: number;
+}
+
+export interface FailedEmailChangeSyncResult {
+  updatedEmail: boolean;
+  state: PendingVerificationState;
+  errorMessage: string;
+}
+
+/**
+ * Synchronize client pending-verification state when /api/auth/otp/change-email
+ * returns a delivery error (e.g. HTTP 503) after already updating the pending user's
+ * email on the backend and rotating pendingToken.
+ */
+export function syncPendingVerificationOnChangeEmailError(
+  current: PendingVerificationState,
+  err: unknown,
+  fallbackMaskFn: (email: string) => string
+): FailedEmailChangeSyncResult {
+  const apiErr = err instanceof ApiError ? err : (err as Partial<ApiError> | null);
+  const rawMessage =
+    (typeof apiErr?.message === 'string' && apiErr.message.trim()) ||
+    'Unable to deliver verification email right now.';
+  const rawToken =
+    typeof apiErr?.pendingToken === 'string' && apiErr.pendingToken.trim()
+      ? apiErr.pendingToken.trim()
+      : null;
+  const rawEmail =
+    typeof apiErr?.email === 'string' && apiErr.email.trim()
+      ? apiErr.email.trim().toLowerCase()
+      : '';
+  const hasCommittedEmailUpdate = Boolean(
+    rawEmail && rawToken && apiErr?.requiresVerification === true
+  );
+
+  if (!hasCommittedEmailUpdate) {
+    return {
+      updatedEmail: false,
+      state: {
+        ...current,
+        pendingToken: rawToken ?? current.pendingToken,
+        cooldown: typeof apiErr?.retryAfter === 'number' ? apiErr.retryAfter : current.cooldown,
+      },
+      errorMessage: rawMessage,
+    };
+  }
+
+  const nextMasked =
+    (typeof apiErr?.maskedEmail === 'string' && apiErr.maskedEmail.trim()) ||
+    fallbackMaskFn(rawEmail);
+  return {
+    updatedEmail: true,
+    state: {
+      email: rawEmail,
+      maskedEmail: nextMasked,
+      pendingToken: rawToken,
+      newEmailInput: rawEmail,
+      expirySeconds: null,
+      cooldown: typeof apiErr?.retryAfter === 'number' ? apiErr.retryAfter : current.cooldown,
+    },
+    errorMessage: `Your email was updated to ${nextMasked}, but we could not send the verification code (${rawMessage}). Click Resend code or Retry email to send a new PIN.`,
+  };
 }
 
 // Retrieve token helper
@@ -216,7 +295,10 @@ const request = async (endpoint: string, options: RequestInit = {}) => {
     let requiresPassword = false;
     let requiresVerification = false;
     let email: string | undefined;
+    let maskedEmail: string | undefined;
+    let pendingToken: string | undefined;
     let retryAfter: number | undefined;
+    let attemptsRemaining: number | undefined;
     let detail: string | undefined;
     let code: string | undefined;
     let action: string | undefined;
@@ -235,7 +317,11 @@ const request = async (endpoint: string, options: RequestInit = {}) => {
           requiresPassword = Boolean(err.requiresPassword);
           requiresVerification = Boolean(err.requiresVerification);
           email = typeof err.email === 'string' ? err.email : undefined;
+          maskedEmail = typeof err.maskedEmail === 'string' ? err.maskedEmail : undefined;
+          pendingToken = typeof err.pendingToken === 'string' ? err.pendingToken : undefined;
           retryAfter = typeof err.retryAfter === 'number' ? err.retryAfter : undefined;
+          attemptsRemaining =
+            typeof err.attemptsRemaining === 'number' ? err.attemptsRemaining : undefined;
           detail = typeof err.detail === 'string' ? err.detail : undefined;
           code = typeof err.code === 'string' ? err.code : undefined;
           action = typeof err.action === 'string' ? err.action : undefined;
@@ -292,7 +378,10 @@ const request = async (endpoint: string, options: RequestInit = {}) => {
     throw new ApiError(errorMsg, response.status, requiresPassword, detail, {
       requiresVerification,
       email,
+      maskedEmail,
+      pendingToken,
       retryAfter,
+      attemptsRemaining,
       code,
       action,
       authProvider,
@@ -365,16 +454,84 @@ export const api = {
     confirmPassword: string;
     accountType?: AccountTypeOption;
   }): Promise<{
+    success?: boolean;
+    code?: string;
     requiresVerification: boolean;
     email: string;
+    maskedEmail?: string;
     username: string;
     fullName?: string;
     accountType?: AccountTypeOption;
     adminRequestStatus?: AdminRequestStatus | null;
+    pendingToken?: string;
     expiresInSeconds: number;
     resendCooldownSeconds: number;
     message: string;
   }> => request('/auth/register', { method: 'POST', body: JSON.stringify(body) }),
+  otpSend: (body: {
+    email: string;
+    purpose?: 'email_verification';
+    pendingToken?: string;
+    fullName?: string;
+    username?: string;
+    password?: string;
+    confirmPassword?: string;
+    accountType?: AccountTypeOption;
+  }): Promise<{
+    success: boolean;
+    code: string;
+    requiresVerification: boolean;
+    email: string;
+    maskedEmail?: string;
+    pendingToken?: string;
+    expiresInSeconds: number;
+    resendCooldownSeconds: number;
+    message: string;
+  }> => request('/auth/otp/send', { method: 'POST', body: JSON.stringify(body) }),
+  otpVerify: (body: {
+    email: string;
+    otp: string;
+    purpose?: 'email_verification';
+  }): Promise<{
+    success: boolean;
+    verified: boolean;
+    code: string;
+    message: string;
+    username?: string;
+    fullName?: string;
+    email?: string;
+    maskedEmail?: string;
+    role?: string;
+    isTeamMember?: boolean;
+    accountType?: AccountTypeOption;
+    adminRequestStatus?: AdminRequestStatus | null;
+  }> => request('/auth/otp/verify', { method: 'POST', body: JSON.stringify(body) }),
+  otpResend: (body: {
+    email: string;
+    purpose?: 'email_verification';
+  }): Promise<{
+    success: boolean;
+    code: string;
+    message: string;
+    maskedEmail?: string;
+    expiresInSeconds: number;
+    resendCooldownSeconds: number;
+  }> => request('/auth/otp/resend', { method: 'POST', body: JSON.stringify(body) }),
+  otpChangeEmail: (body: {
+    pendingToken: string;
+    newEmail: string;
+    currentEmail?: string;
+  }): Promise<{
+    success: boolean;
+    code: string;
+    requiresVerification: boolean;
+    email: string;
+    maskedEmail?: string;
+    pendingToken: string;
+    expiresInSeconds: number;
+    resendCooldownSeconds: number;
+    message: string;
+  }> => request('/auth/otp/change-email', { method: 'POST', body: JSON.stringify(body) }),
   verifyEmail: (body: { email: string; pin: string }): Promise<{
     verified: boolean;
     message: string;

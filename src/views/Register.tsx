@@ -46,6 +46,9 @@ export const Register: React.FC = () => {
   const [serverWaking, setServerWaking] = useState(false);
   const [error, setError] = useState('');
   const [pendingVerifyEmail, setPendingVerifyEmail] = useState<string | null>(null);
+  const [pendingToken, setPendingToken] = useState<string | undefined>(undefined);
+  const [pendingMaskedEmail, setPendingMaskedEmail] = useState<string | undefined>(undefined);
+  const [pendingDeliveryFailed, setPendingDeliveryFailed] = useState<boolean>(false);
   const [verifyCooldown, setVerifyCooldown] = useState<number>(0);
   const [googlePromptEmail, setGooglePromptEmail] = useState<string | null>(null);
 
@@ -92,6 +95,9 @@ export const Register: React.FC = () => {
     setLoading(true);
     setError('');
     setPendingVerifyEmail(null);
+    setPendingToken(undefined);
+    setPendingMaskedEmail(undefined);
+    setPendingDeliveryFailed(false);
     setVerifyCooldown(0);
     setGooglePromptEmail(null);
 
@@ -109,8 +115,11 @@ export const Register: React.FC = () => {
       navigate(buildVerifyEmailRoute(res.email || normalizedEmail, redirectTarget, resolvedType), {
         state: {
           email: res.email || normalizedEmail,
+          maskedEmail: res.maskedEmail,
+          pendingToken: res.pendingToken,
           from: redirectTarget,
           accountType: resolvedType,
+          expiresInSeconds: res.expiresInSeconds || 600,
           cooldownSeconds: res.resendCooldownSeconds || 60,
         },
       });
@@ -132,6 +141,11 @@ export const Register: React.FC = () => {
       }
       if (recovery.kind === 'verify_email') {
         setPendingVerifyEmail(recovery.email);
+        if (err instanceof ApiError) {
+          setPendingToken(err.pendingToken);
+          setPendingMaskedEmail(err.maskedEmail);
+          setPendingDeliveryFailed(err.status === 503);
+        }
         setVerifyCooldown(recovery.retryAfter || 0);
         setError(recovery.message);
         return;
@@ -249,11 +263,15 @@ export const Register: React.FC = () => {
                         navigate(buildVerifyEmailRoute(pendingVerifyEmail, redirectTarget, accountType), {
                           state: {
                             email: pendingVerifyEmail,
+                            maskedEmail: pendingMaskedEmail,
+                            pendingToken,
+                            deliveryFailed: pendingDeliveryFailed,
                             from: redirectTarget,
                             accountType,
                             cooldownSeconds: verifyCooldown,
-                            infoNotice:
-                              'Enter your 6-digit verification PIN or click Resend code below.',
+                            infoNotice: pendingDeliveryFailed
+                              ? 'Email delivery encountered an issue. Retry sending a code or update your email below.'
+                              : 'Enter your 6-digit verification PIN or click Resend code below.',
                           },
                         })
                       }

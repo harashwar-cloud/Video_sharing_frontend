@@ -355,3 +355,136 @@ export function buildVerifyEmailRoute(
   const qs = params.toString();
   return qs ? `/verify-email?${qs}` : '/verify-email';
 }
+
+export function maskEmailAddress(email?: string | null): string {
+  const norm = normalizeEmailInput(email || '');
+  if (!norm || !norm.includes('@')) {
+    return '';
+  }
+  const [local, domain] = norm.split('@', 2);
+  let maskedLocal = '*';
+  if (local.length === 2) {
+    maskedLocal = `${local[0]}*`;
+  } else if (local.length > 2) {
+    maskedLocal = `${local.slice(0, 2)}${'*'.repeat(Math.min(4, local.length - 2))}`;
+  }
+  return `${maskedLocal}@${domain}`;
+}
+
+export function formatOtpCountdown(totalSeconds: number): string {
+  const safe = Math.max(0, Math.floor(totalSeconds));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+export function extractPasteDigits(raw: string, length = 6): string {
+  return (raw || '').replace(/\D+/g, '').slice(0, length);
+}
+
+export function otpValueToDigits(value: string, length = 6): string[] {
+  const clean = extractPasteDigits(value, length);
+  return Array.from({ length }, (_, idx) => clean[idx] || '');
+}
+
+export function applyOtpDigitChange(
+  currentValue: string,
+  index: number,
+  rawInput: string,
+  length = 6
+): { nextValue: string; focusIndex: number } {
+  const digits = otpValueToDigits(currentValue, length);
+  const clean = extractPasteDigits(rawInput, length);
+
+  if (!clean) {
+    digits[index] = '';
+    return { nextValue: digits.join(''), focusIndex: index };
+  }
+
+  if (clean.length > 1) {
+    const startIdx = clean.length >= length ? 0 : index;
+    for (let offset = 0; offset < clean.length && startIdx + offset < length; offset++) {
+      digits[startIdx + offset] = clean[offset];
+    }
+    const nextFocus = Math.min(length - 1, startIdx + clean.length);
+    return { nextValue: digits.join(''), focusIndex: nextFocus };
+  }
+
+  digits[index] = clean;
+  const nextFocus = index < length - 1 ? index + 1 : index;
+  return { nextValue: digits.join(''), focusIndex: nextFocus };
+}
+
+export function applyOtpBackspace(
+  currentValue: string,
+  index: number,
+  length = 6
+): { nextValue: string; focusIndex: number } {
+  const digits = otpValueToDigits(currentValue, length);
+  if (digits[index]) {
+    digits[index] = '';
+    return { nextValue: digits.join(''), focusIndex: index };
+  }
+  if (index > 0) {
+    digits[index - 1] = '';
+    return { nextValue: digits.join(''), focusIndex: index - 1 };
+  }
+  return { nextValue: digits.join(''), focusIndex: 0 };
+}
+
+export interface OtpErrorState {
+  message: string;
+  code?: string;
+  isExpired: boolean;
+  isMaxAttempts: boolean;
+  isRateLimited: boolean;
+  isDeliveryError: boolean;
+  retryAfter?: number;
+  attemptsRemaining?: number;
+}
+
+export function classifyOtpError(err: {
+  code?: string;
+  status?: number;
+  message?: string;
+  retryAfter?: number;
+  attemptsRemaining?: number;
+}): OtpErrorState {
+  const code = err?.code || '';
+  const status = err?.status || 0;
+  const isExpired = code === 'OTP_EXPIRED';
+  const isMaxAttempts = code === 'OTP_MAX_ATTEMPTS';
+  const isRateLimited =
+    status === 429 ||
+    code === 'OTP_COOLDOWN' ||
+    code === 'OTP_RATE_LIMIT' ||
+    code === 'OTP_IP_RATE_LIMIT' ||
+    code === 'OTP_VERIFY_RATE_LIMIT' ||
+    code === 'EMAIL_PROVIDER_RATE_LIMITED';
+  const isDeliveryError =
+    status === 503 ||
+    code === 'OTP_DELIVERY_FAILED' ||
+    code === 'EMAIL_PROVIDER_TIMEOUT' ||
+    code === 'EMAIL_PROVIDER_NOT_CONFIGURED' ||
+    code === 'EMAIL_PROVIDER_AUTH_ERROR' ||
+    code === 'EMAIL_SENDER_INVALID' ||
+    code === 'EMAIL_SENDER_DOMAIN_UNVERIFIED';
+
+  let message = (err?.message || '').trim() || 'Verification failed. Please check your code and try again.';
+  if (code === 'OTP_INVALID' && typeof err?.attemptsRemaining === 'number') {
+    const noun = err.attemptsRemaining === 1 ? 'attempt' : 'attempts';
+    message = `Incorrect code. ${err.attemptsRemaining} ${noun} remaining before a new code is required.`;
+  }
+
+  return {
+    message,
+    code,
+    isExpired,
+    isMaxAttempts,
+    isRateLimited,
+    isDeliveryError,
+    retryAfter: err?.retryAfter,
+    attemptsRemaining: err?.attemptsRemaining,
+  };
+}
+
