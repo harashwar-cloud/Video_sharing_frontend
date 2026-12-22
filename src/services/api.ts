@@ -398,6 +398,8 @@ const request = async (endpoint: string, options: RequestInit = {}) => {
 
 export interface RegistrationStatusResponse {
   registrationEnabled: boolean;
+  emailRegistrationEnabled: boolean;
+  googleRegistrationEnabled: boolean;
   message?: string | null;
   reachable?: boolean;
 }
@@ -405,7 +407,14 @@ export interface RegistrationStatusResponse {
 export const api = {
   checkServerHealth: async (
     timeoutMs = 35000
-  ): Promise<{ ok: boolean; status: number; message?: string; registrationEnabled?: boolean }> => {
+  ): Promise<{
+    ok: boolean;
+    status: number;
+    message?: string;
+    registrationEnabled?: boolean;
+    emailRegistrationEnabled?: boolean;
+    googleRegistrationEnabled?: boolean;
+  }> => {
     try {
       const res = await fetchWithTimeout(
         `${API_ORIGIN}/health`,
@@ -413,16 +422,28 @@ export const api = {
         timeoutMs
       );
       let registrationEnabled: boolean | undefined;
+      let emailRegistrationEnabled: boolean | undefined;
+      let googleRegistrationEnabled: boolean | undefined;
       if (res.ok) {
         const body = await res.json().catch(() => null);
         if (typeof body?.registrationEnabled === 'boolean') {
           registrationEnabled = body.registrationEnabled;
+        }
+        if (typeof body?.emailRegistrationEnabled === 'boolean') {
+          emailRegistrationEnabled = body.emailRegistrationEnabled;
+        } else if (typeof registrationEnabled === 'boolean') {
+          emailRegistrationEnabled = registrationEnabled;
+        }
+        if (typeof body?.googleRegistrationEnabled === 'boolean') {
+          googleRegistrationEnabled = body.googleRegistrationEnabled;
         }
       }
       return {
         ok: res.ok,
         status: res.status,
         registrationEnabled,
+        emailRegistrationEnabled,
+        googleRegistrationEnabled,
         message: res.ok ? 'Movbee server is online.' : `Server responded with HTTP ${res.status}.`,
       };
     } catch (err) {
@@ -442,15 +463,37 @@ export const api = {
       );
       if (res.ok) {
         const body = await res.json().catch(() => null);
+        const emailEnabled =
+          typeof body?.emailRegistrationEnabled === 'boolean'
+            ? body.emailRegistrationEnabled
+            : body?.registrationEnabled === true;
+        const googleEnabled =
+          typeof body?.googleRegistrationEnabled === 'boolean'
+            ? body.googleRegistrationEnabled
+            : true;
         return {
-          registrationEnabled: body?.registrationEnabled === true,
+          registrationEnabled: emailEnabled,
+          emailRegistrationEnabled: emailEnabled,
+          googleRegistrationEnabled: googleEnabled,
           message: typeof body?.message === 'string' ? body.message : null,
           reachable: true,
         };
       }
-      return { registrationEnabled: false, message: null, reachable: true };
+      return {
+        registrationEnabled: false,
+        emailRegistrationEnabled: false,
+        googleRegistrationEnabled: true,
+        message: null,
+        reachable: true,
+      };
     } catch {
-      return { registrationEnabled: false, message: null, reachable: false };
+      return {
+        registrationEnabled: false,
+        emailRegistrationEnabled: false,
+        googleRegistrationEnabled: true,
+        message: null,
+        reachable: false,
+      };
     }
   },
   fetchAuthorizedBlobUrl: async (endpointPath: string): Promise<string> => {

@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  EMAIL_REGISTRATION_LOCKED_MESSAGE,
+  EMAIL_REGISTRATION_LOCKED_TITLE,
   REGISTRATION_LOCKED_MESSAGE,
   REGISTRATION_LOCKED_TITLE,
   buildGoogleOriginDiagnosticHint,
@@ -251,6 +253,11 @@ test('temporary registration lock copy and error classification work cleanly', (
   assert.equal(
     REGISTRATION_LOCKED_MESSAGE,
     "We're preparing our account verification system. New account registration will be available soon."
+  );
+  assert.equal(EMAIL_REGISTRATION_LOCKED_TITLE, 'Google Account Creation Only');
+  assert.equal(
+    EMAIL_REGISTRATION_LOCKED_MESSAGE,
+    'Email and password signup is temporarily unavailable. Choose Viewer or Admin and continue with Google below.'
   );
 
   assert.equal(isRegistrationDisabledError({ status: 503, code: 'REGISTRATION_DISABLED' }), true);

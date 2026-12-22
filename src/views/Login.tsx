@@ -42,7 +42,9 @@ export const Login: React.FC = () => {
   const [infoNotice, setInfoNotice] = useState(locationState?.notice || '');
   const [pendingVerifyEmail, setPendingVerifyEmail] = useState<string | null>(null);
   const [showRecoveryHelp, setShowRecoveryHelp] = useState(false);
-  const [registrationEnabled, setRegistrationEnabled] = useState(false);
+  const [emailRegistrationEnabled, setEmailRegistrationEnabled] = useState(false);
+  const [googleRegistrationEnabled, setGoogleRegistrationEnabled] = useState(true);
+  const anyRegistrationEnabled = emailRegistrationEnabled || googleRegistrationEnabled;
 
   useEffect(() => {
     if (locationState?.prefillIdentifier) {
@@ -57,7 +59,8 @@ export const Login: React.FC = () => {
     let cancelled = false;
     void api.getRegistrationStatus(15000).then((status) => {
       if (!cancelled) {
-        setRegistrationEnabled(status.registrationEnabled);
+        setEmailRegistrationEnabled(status.emailRegistrationEnabled);
+        setGoogleRegistrationEnabled(status.googleRegistrationEnabled);
       }
     });
     void api.checkServerHealth(45000);
@@ -180,7 +183,7 @@ export const Login: React.FC = () => {
             to={`/register${authRedirectQuery}`}
             className="text-xs font-medium text-[var(--mb-text-secondary)] hover:text-[var(--mb-text-primary)] transition-colors"
           >
-            {registrationEnabled ? 'Create Account' : 'Registration status'}
+            {anyRegistrationEnabled ? 'Create Account' : 'Registration status'}
           </Link>
         </div>
       </header>
@@ -357,7 +360,7 @@ export const Login: React.FC = () => {
           </div>
 
           <p className="text-center text-xs text-[var(--mb-text-muted)]">
-            {registrationEnabled ? (
+            {emailRegistrationEnabled ? (
               <>
                 Don&apos;t have an account?{' '}
                 <Link
@@ -365,6 +368,16 @@ export const Login: React.FC = () => {
                   className="text-[var(--mb-accent-control)] hover:underline font-medium"
                 >
                   Create account
+                </Link>
+              </>
+            ) : googleRegistrationEnabled ? (
+              <>
+                Don&apos;t have an account?{' '}
+                <Link
+                  to={`/register${authRedirectQuery}`}
+                  className="text-[var(--mb-accent-control)] hover:underline font-medium"
+                >
+                  Create with Google
                 </Link>
               </>
             ) : (

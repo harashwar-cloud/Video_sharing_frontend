@@ -376,11 +376,11 @@ test('Failed change-email synchronizes email, maskedEmail, pendingToken, and inp
   assert.equal(storedValues.includes('pending-tok-initial-1'), false);
 });
 
-test('api.getRegistrationStatus defaults safely to false and detects backend lock 503 responses', async () => {
+test('api.getRegistrationStatus supports Google-only mode, full lock, enabled mode, and 503 responses', async () => {
   setupBrowserGlobals();
   const { api, ApiError } = await import('../src/services/api.ts');
 
-  let scenario: 'locked' | 'enabled' | 'offline' | 'register_503' = 'locked';
+  let scenario: 'google_only' | 'locked' | 'enabled' | 'offline' | 'register_503' = 'google_only';
   Object.defineProperty(globalThis, 'fetch', {
     value: async (url: string) => {
       if (scenario === 'offline') {
@@ -390,9 +390,13 @@ test('api.getRegistrationStatus defaults safely to false and detects backend loc
         return new Response(
           JSON.stringify({
             registrationEnabled: scenario === 'enabled',
+            emailRegistrationEnabled: scenario === 'enabled',
+            googleRegistrationEnabled: scenario !== 'locked',
             message:
               scenario === 'enabled'
                 ? null
+                : scenario === 'google_only'
+                ? 'Email and password registration is temporarily unavailable. Please continue with Google.'
                 : 'New account registration is temporarily unavailable. Please try again later.',
           }),
           { status: 200, headers: { 'content-type': 'application/json' } }
@@ -403,6 +407,8 @@ test('api.getRegistrationStatus defaults safely to false and detects backend loc
           JSON.stringify({
             status: 'ok',
             registrationEnabled: scenario === 'enabled',
+            emailRegistrationEnabled: scenario === 'enabled',
+            googleRegistrationEnabled: scenario !== 'locked',
           }),
           { status: 200, headers: { 'content-type': 'application/json' } }
         );
@@ -412,8 +418,10 @@ test('api.getRegistrationStatus defaults safely to false and detects backend loc
           success: false,
           code: 'REGISTRATION_DISABLED',
           registrationEnabled: false,
-          detail: 'New account registration is temporarily unavailable. Please try again later.',
-          message: 'New account registration is temporarily unavailable. Please try again later.',
+          emailRegistrationEnabled: false,
+          googleRegistrationEnabled: true,
+          detail: 'Email and password registration is temporarily unavailable. Please continue with Google.',
+          message: 'Email and password registration is temporarily unavailable. Please continue with Google.',
         }),
         { status: 503, headers: { 'content-type': 'application/json' } }
       );
@@ -421,19 +429,33 @@ test('api.getRegistrationStatus defaults safely to false and detects backend loc
     configurable: true,
   });
 
+  const googleOnlyStatus = await api.getRegistrationStatus();
+  assert.equal(googleOnlyStatus.registrationEnabled, false);
+  assert.equal(googleOnlyStatus.emailRegistrationEnabled, false);
+  assert.equal(googleOnlyStatus.googleRegistrationEnabled, true);
+  assert.equal(googleOnlyStatus.reachable, true);
+  assert.equal((await api.checkServerHealth()).googleRegistrationEnabled, true);
+
+  scenario = 'locked';
   const lockedStatus = await api.getRegistrationStatus();
   assert.equal(lockedStatus.registrationEnabled, false);
+  assert.equal(lockedStatus.emailRegistrationEnabled, false);
+  assert.equal(lockedStatus.googleRegistrationEnabled, false);
   assert.equal(lockedStatus.reachable, true);
   assert.equal((await api.checkServerHealth()).registrationEnabled, false);
 
   scenario = 'enabled';
   const enabledStatus = await api.getRegistrationStatus();
   assert.equal(enabledStatus.registrationEnabled, true);
+  assert.equal(enabledStatus.emailRegistrationEnabled, true);
+  assert.equal(enabledStatus.googleRegistrationEnabled, true);
   assert.equal((await api.checkServerHealth()).registrationEnabled, true);
 
   scenario = 'offline';
   const offlineStatus = await api.getRegistrationStatus();
   assert.equal(offlineStatus.registrationEnabled, false);
+  assert.equal(offlineStatus.emailRegistrationEnabled, false);
+  assert.equal(offlineStatus.googleRegistrationEnabled, true);
   assert.equal(offlineStatus.reachable, false);
 
   scenario = 'register_503';

@@ -9,6 +9,8 @@ import { sanitizeRedirectPath } from '../utils/roomAccess.ts';
 import { GoogleSignInButton } from '../components/GoogleSignInButton';
 import { AlertBanner, BrandLogo, Button, InputField, ThemeToggleButton } from '../components/ui';
 import {
+  EMAIL_REGISTRATION_LOCKED_MESSAGE,
+  EMAIL_REGISTRATION_LOCKED_TITLE,
   REGISTRATION_LOCKED_MESSAGE,
   REGISTRATION_LOCKED_TITLE,
   buildVerifyEmailRoute,
@@ -34,12 +36,16 @@ export const Register: React.FC = () => {
   const authRedirectQuery =
     redirectTarget !== '/dashboard' ? `?redirect=${encodeURIComponent(redirectTarget)}` : '';
 
-  const [registrationEnabled, setRegistrationEnabled] = useState(false);
+  const [emailRegistrationEnabled, setEmailRegistrationEnabled] = useState(false);
+  const [googleRegistrationEnabled, setGoogleRegistrationEnabled] = useState(true);
+  const anyRegistrationEnabled = emailRegistrationEnabled || googleRegistrationEnabled;
 
   usePageMetadata({
-    title: registrationEnabled ? 'Create Account | Movbee' : 'Registration Unavailable | Movbee',
-    description: registrationEnabled
+    title: anyRegistrationEnabled ? 'Create Account | Movbee' : 'Registration Unavailable | Movbee',
+    description: emailRegistrationEnabled
       ? 'Create your Movbee account as a Viewer or Admin Host.'
+      : googleRegistrationEnabled
+      ? 'Create your Movbee account using Google Sign-In as a Viewer or Admin Host.'
       : REGISTRATION_LOCKED_MESSAGE,
   });
 
@@ -63,7 +69,8 @@ export const Register: React.FC = () => {
     let cancelled = false;
     void api.getRegistrationStatus(15000).then((status) => {
       if (!cancelled) {
-        setRegistrationEnabled(status.registrationEnabled);
+        setEmailRegistrationEnabled(status.emailRegistrationEnabled);
+        setGoogleRegistrationEnabled(status.googleRegistrationEnabled);
       }
     });
     void api.checkServerHealth(45000);
@@ -141,7 +148,7 @@ export const Register: React.FC = () => {
       });
     } catch (err: any) {
       if (isRegistrationDisabledError(err)) {
-        setRegistrationEnabled(false);
+        setEmailRegistrationEnabled(false);
         return;
       }
       const recovery = resolveRegistrationErrorRecovery(
@@ -207,7 +214,7 @@ export const Register: React.FC = () => {
       finishGoogleAuth(res);
     } catch (err: any) {
       if (isRegistrationDisabledError(err)) {
-        setRegistrationEnabled(false);
+        setGoogleRegistrationEnabled(false);
         return;
       }
       if (err instanceof ApiError && err.requiresVerification) {
@@ -259,7 +266,7 @@ export const Register: React.FC = () => {
       </header>
 
       <main id="main-content" className="flex-1 flex items-center justify-center px-4 py-10">
-        {!registrationEnabled ? (
+        {!anyRegistrationEnabled ? (
           <div className="w-full max-w-[460px] space-y-6">
             <section
               aria-labelledby="registration-locked-heading"
@@ -319,7 +326,9 @@ export const Register: React.FC = () => {
               Create your Movbee account
             </h1>
             <p className="text-sm text-[var(--mb-text-muted)]">
-              Choose Viewer to join watch rooms or Admin to host rooms and import media.
+              {emailRegistrationEnabled
+                ? 'Choose Viewer to join watch rooms or Admin to host rooms and import media.'
+                : 'Choose Viewer to join watch rooms or Admin to host rooms and import media, then continue with Google.'}
             </p>
           </div>
 
@@ -457,7 +466,16 @@ export const Register: React.FC = () => {
                   </SelectableCard>
                 </SelectableCardGroup>
 
-                <form onSubmit={handleSubmit} className="space-y-3.5">
+                {!emailRegistrationEnabled && (
+                  <AlertBanner
+                    tone="info"
+                    title={EMAIL_REGISTRATION_LOCKED_TITLE}
+                    message={EMAIL_REGISTRATION_LOCKED_MESSAGE}
+                  />
+                )}
+
+                {emailRegistrationEnabled && (
+                  <form onSubmit={handleSubmit} className="space-y-3.5">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                     <InputField
                       label="Full Name"
@@ -544,18 +562,36 @@ export const Register: React.FC = () => {
                     {!loading && <ArrowRight className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />}
                   </Button>
                 </form>
+                )}
 
-                <div className="relative flex items-center py-0.5">
-                  <div className="flex-grow border-t border-[var(--mb-border-subtle)]" />
-                  <span className="shrink mx-3 text-[11px] font-medium text-[var(--mb-text-muted)]">or</span>
-                  <div className="flex-grow border-t border-[var(--mb-border-subtle)]" />
-                </div>
+                {emailRegistrationEnabled && googleRegistrationEnabled && (
+                  <div className="relative flex items-center py-0.5">
+                    <div className="flex-grow border-t border-[var(--mb-border-subtle)]" />
+                    <span className="shrink mx-3 text-[11px] font-medium text-[var(--mb-text-muted)]">or</span>
+                    <div className="flex-grow border-t border-[var(--mb-border-subtle)]" />
+                  </div>
+                )}
 
-                <GoogleSignInButton
-                  onCredential={handleGoogleCredential}
-                  onError={(msg) => setError(msg)}
-                  disabled={loading}
-                />
+                {googleRegistrationEnabled && (
+                  <div className="space-y-2.5">
+                    <GoogleSignInButton
+                      onCredential={handleGoogleCredential}
+                      onError={(msg) => setError(msg)}
+                      disabled={loading}
+                    />
+                    {loading && !emailRegistrationEnabled && (
+                      <p
+                        role="status"
+                        aria-live="polite"
+                        className="text-center text-xs text-[var(--mb-text-muted)]"
+                      >
+                        {serverWaking
+                          ? 'Waking Movbee server and preparing your account...'
+                          : 'Connecting your Google account...'}
+                      </p>
+                    )}
+                  </div>
+                )}
               </>
             )}
           </div>

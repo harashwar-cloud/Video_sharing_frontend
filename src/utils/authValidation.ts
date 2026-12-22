@@ -290,6 +290,9 @@ export function buildGoogleOriginDiagnosticHint(origin: string): string {
 export const REGISTRATION_LOCKED_TITLE = 'Account Registration Temporarily Unavailable';
 export const REGISTRATION_LOCKED_MESSAGE =
   "We're preparing our account verification system. New account registration will be available soon.";
+export const EMAIL_REGISTRATION_LOCKED_TITLE = 'Google Account Creation Only';
+export const EMAIL_REGISTRATION_LOCKED_MESSAGE =
+  'Email and password signup is temporarily unavailable. Choose Viewer or Admin and continue with Google below.';
 
 export function isRegistrationDisabledError(
   err: { status?: number; code?: string; message?: string } | null | undefined
