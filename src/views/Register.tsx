@@ -1,8 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate, Link, useLocation, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, Check, Key, Lock, Mail, ShieldCheck, User, Users } from 'lucide-react';
-import { SelectableCard } from '@astryxdesign/core/SelectableCard';
-import { SelectableCardGroup } from '@astryxdesign/core/SelectableCardGroup';
+import { ArrowLeft, ArrowRight, Check, Key, Lock, Mail, User } from 'lucide-react';
 import { api, ApiError, setAuthData } from '../services/api';
 import { usePageMetadata } from '../hooks/usePageMetadata';
 import { sanitizeRedirectPath } from '../utils/roomAccess.ts';
@@ -14,13 +12,11 @@ import {
   REGISTRATION_LOCKED_MESSAGE,
   REGISTRATION_LOCKED_TITLE,
   buildVerifyEmailRoute,
-  isAdminRole,
   isGoogleLinkChallenge,
   isRegistrationDisabledError,
   normalizeEmailInput,
   resolveRegistrationErrorRecovery,
   validateRegistrationInput,
-  type AccountTypeOption,
   type AuthTokenResponse,
   type GoogleAccountLinkChallenge,
 } from '../utils/authValidation.ts';
@@ -43,13 +39,12 @@ export const Register: React.FC = () => {
   usePageMetadata({
     title: anyRegistrationEnabled ? 'Create Account | Movbee' : 'Registration Unavailable | Movbee',
     description: emailRegistrationEnabled
-      ? 'Create your Movbee account as a Viewer or Admin Host.'
+      ? 'Create your Movbee account to upload media, create watch rooms, and watch in sync.'
       : googleRegistrationEnabled
-      ? 'Create your Movbee account using Google Sign-In as a Viewer or Admin Host.'
+      ? 'Create your Movbee account using Google Sign-In.'
       : REGISTRATION_LOCKED_MESSAGE,
   });
 
-  const [accountType, setAccountType] = useState<AccountTypeOption>('VIEWER');
   const [fullName, setFullName] = useState('');
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
@@ -108,7 +103,6 @@ export const Register: React.FC = () => {
       email,
       password,
       confirmPassword,
-      accountType,
     });
     if (validationError) {
       setError(validationError);
@@ -132,16 +126,13 @@ export const Register: React.FC = () => {
         email: normalizedEmail,
         password,
         confirmPassword,
-        accountType,
       });
-      const resolvedType = res.accountType || accountType;
-      navigate(buildVerifyEmailRoute(res.email || normalizedEmail, redirectTarget, resolvedType), {
+      navigate(buildVerifyEmailRoute(res.email || normalizedEmail, redirectTarget), {
         state: {
           email: res.email || normalizedEmail,
           maskedEmail: res.maskedEmail,
           pendingToken: res.pendingToken,
           from: redirectTarget,
-          accountType: resolvedType,
           expiresInSeconds: res.expiresInSeconds || 600,
           cooldownSeconds: res.resendCooldownSeconds || 60,
         },
@@ -190,11 +181,7 @@ export const Register: React.FC = () => {
 
   const finishGoogleAuth = (res: AuthTokenResponse) => {
     setAuthData(res.token, res.username, res.role, res.isTeamMember);
-    const destination = hasExplicitRedirect
-      ? redirectTarget
-      : isAdminRole(res.role)
-      ? '/import-source'
-      : '/dashboard';
+    const destination = hasExplicitRedirect ? redirectTarget : '/dashboard';
     navigate(destination, { replace: true });
   };
 
@@ -205,7 +192,7 @@ export const Register: React.FC = () => {
     setVerifyCooldown(0);
     setGooglePromptEmail(null);
     try {
-      const res = await api.googleAuth(credential, { accountType });
+      const res = await api.googleAuth(credential);
       if (isGoogleLinkChallenge(res)) {
         setLinkChallenge(res);
         setLinkPassword('');
@@ -236,10 +223,7 @@ export const Register: React.FC = () => {
     setLoading(true);
     setError('');
     try {
-      const effectiveType = linkChallenge.requestedAccountType || accountType;
-      const res = await api.linkGoogleAccount(linkChallenge.linkToken, linkPassword, {
-        accountType: effectiveType,
-      });
+      const res = await api.linkGoogleAccount(linkChallenge.linkToken, linkPassword);
       finishGoogleAuth(res);
     } catch (err: any) {
       setError(err?.message || 'Incorrect password. Please try again.');
@@ -293,7 +277,7 @@ export const Register: React.FC = () => {
                 aria-live="polite"
                 className="rounded-lg border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-elevated)] px-4 py-3 text-xs text-[var(--mb-text-muted)] leading-relaxed"
               >
-                Existing Viewer and Admin accounts remain active and can continue signing in normally.
+                Existing Movbee accounts remain active and can continue signing in normally.
               </div>
 
               <div className="pt-1">
@@ -327,8 +311,8 @@ export const Register: React.FC = () => {
             </h1>
             <p className="text-sm text-[var(--mb-text-muted)]">
               {emailRegistrationEnabled
-                ? 'Choose Viewer to join watch rooms or Admin to host rooms and import media.'
-                : 'Choose Viewer to join watch rooms or Admin to host rooms and import media, then continue with Google.'}
+                ? 'Create an account to upload media, host rooms, or join watch parties in sync.'
+                : 'Continue with Google to create your Movbee account and start watching or hosting rooms.'}
             </p>
           </div>
 
@@ -347,14 +331,13 @@ export const Register: React.FC = () => {
                     <button
                       type="button"
                       onClick={() =>
-                        navigate(buildVerifyEmailRoute(pendingVerifyEmail, redirectTarget, accountType), {
+                        navigate(buildVerifyEmailRoute(pendingVerifyEmail, redirectTarget), {
                           state: {
                             email: pendingVerifyEmail,
                             maskedEmail: pendingMaskedEmail,
                             pendingToken,
                             deliveryFailed: pendingDeliveryFailed,
                             from: redirectTarget,
-                            accountType,
                             cooldownSeconds: verifyCooldown,
                             infoNotice: pendingDeliveryFailed
                               ? 'Email delivery encountered an issue. Retry sending a code or update your email below.'
@@ -427,45 +410,6 @@ export const Register: React.FC = () => {
               </form>
             ) : (
               <>
-                <SelectableCardGroup
-                  label="Choose account type"
-                  type="single"
-                  orientation="horizontal"
-                  value={accountType}
-                  isDisabled={loading}
-                  onChange={(next: string) => {
-                    if (next === 'VIEWER' || next === 'ADMIN') {
-                      setAccountType(next);
-                      setError('');
-                    }
-                  }}
-                  controlClassName="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full"
-                >
-                  <SelectableCard value="VIEWER" label="Viewer" padding={3} className="w-full">
-                    <div className="space-y-1">
-                      <span className="inline-flex items-center gap-2 text-sm font-semibold text-[var(--mb-text-primary)]">
-                        <Users className="w-4 h-4 text-[var(--mb-accent-control)]" strokeWidth={1.75} aria-hidden="true" />
-                        Viewer
-                      </span>
-                      <p className="text-xs text-[var(--mb-text-muted)] leading-relaxed">
-                        Join rooms, chat, and watch in sync.
-                      </p>
-                    </div>
-                  </SelectableCard>
-
-                  <SelectableCard value="ADMIN" label="Admin" padding={3} className="w-full">
-                    <div className="space-y-1">
-                      <span className="inline-flex items-center gap-2 text-sm font-semibold text-[var(--mb-text-primary)]">
-                        <ShieldCheck className="w-4 h-4 text-[var(--mb-accent-primary)]" strokeWidth={1.75} aria-hidden="true" />
-                        Admin
-                      </span>
-                      <p className="text-xs text-[var(--mb-text-muted)] leading-relaxed">
-                        Upload/import media, create rooms, and manage access.
-                      </p>
-                    </div>
-                  </SelectableCard>
-                </SelectableCardGroup>
-
                 {!emailRegistrationEnabled && (
                   <AlertBanner
                     tone="info"

@@ -1,3 +1,4 @@
+export type RoomRole = 'ROOM_ADMIN' | 'ROOM_VIEWER';
 export type AccountTypeOption = 'VIEWER' | 'ADMIN';
 export type AdminRequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
 
@@ -111,10 +112,10 @@ export function isGoogleLinkChallenge(res: GoogleAuthResponse): res is GoogleAcc
 export type LoginRoleOption = 'ROLE_VIEWER' | 'ROLE_ADMIN';
 
 export const ROOM_FULL_ACCESS_CAPABILITIES_COPY: readonly string[] = [
-  'Control video playback (play, pause, seek)',
-  'Change and manage the room video queue',
-  'Use shared browser navigation controls',
-  'Send chat messages and access room controls',
+  'Update room settings and manage room passwords',
+  'Control video playback, queue, and media selection',
+  'Remove room participants and manage Room Admin roles',
+  'Moderate room chat and shared browser controls',
 ];
 
 export interface UserProfileResponse {
@@ -200,6 +201,8 @@ export interface RoomSnapshotEvent {
     | 'ROOM_MEMBER_DISCONNECTED'
     | 'ROOM_MEMBER_REMOVED'
     | 'ROOM_PERMISSION_UPDATED'
+    | 'ROOM_SETTINGS_UPDATED'
+    | 'ROOM_CHAT_MODERATED'
     | 'ROOM_LOCATION_SHARING_ENABLED'
     | 'ROOM_LOCATION_SHARING_DISABLED'
     | 'ROOM_LOCATION_UPDATED'
@@ -211,8 +214,12 @@ export interface RoomSnapshotEvent {
   message?: string | null;
   statusCounts?: RoomStatusCounts;
   location?: RoomParticipantLocation | null;
+  roomRole?: RoomRole;
+  isRoomAdmin?: boolean;
   permissionLevel?: string;
   hasFullAccess?: boolean;
+  name?: string | null;
+  chatLocked?: boolean;
   timestamp?: string | null;
 }
 
@@ -220,8 +227,11 @@ export interface RoomMemberItem {
   username: string;
   userId?: string;
   fullName?: string | null;
-  accountRole: string;
-  accountTypeLabel: 'Admin' | 'Viewer';
+  roomRole?: RoomRole;
+  isRoomAdmin?: boolean;
+  roomRoleLabel?: 'Room Admin' | 'Room Viewer' | string;
+  accountRole?: string;
+  accountTypeLabel?: string;
   isCreator: boolean;
   online: boolean;
   connectionStatus?: 'ACTIVE' | 'OFFLINE';
@@ -232,6 +242,9 @@ export interface RoomMemberItem {
   permissionLabel: string;
   hasFullAccess: boolean;
   canManageParticipants: boolean;
+  canManageSettings?: boolean;
+  canModerateChat?: boolean;
+  chatMuted?: boolean;
   grantedBy?: string | null;
   grantedAt?: string | null;
 }
@@ -292,7 +305,7 @@ export const REGISTRATION_LOCKED_MESSAGE =
   "We're preparing our account verification system. New account registration will be available soon.";
 export const EMAIL_REGISTRATION_LOCKED_TITLE = 'Google Account Creation Only';
 export const EMAIL_REGISTRATION_LOCKED_MESSAGE =
-  'Email and password signup is temporarily unavailable. Choose Viewer or Admin and continue with Google below.';
+  'Email and password signup is temporarily unavailable. Continue with Google below to create your Movbee account.';
 
 export function isRegistrationDisabledError(
   err: { status?: number; code?: string; message?: string } | null | undefined

@@ -6,7 +6,7 @@ import { MediaPlaybackProvider } from './context/MediaPlaybackContext';
 import { ThemeModeProvider } from './context/ThemeContext';
 import { api, getToken, setAuthData } from './services/api';
 import { sanitizeRedirectPath } from './utils/roomAccess.ts';
-import { isAdminRole } from './utils/authValidation.ts';
+import { isTeamMemberUser } from './utils/authValidation.ts';
 
 function lazyNamed<TModule extends Record<string, React.ComponentType<any>>>(
   loader: () => Promise<TModule>,
@@ -29,6 +29,14 @@ const Register = lazyNamed(() => import('./views/Register'), 'Register');
 const VerifyEmail = lazyNamed(() => import('./views/VerifyEmail'), 'VerifyEmail');
 const Dashboard = lazyNamed(() => import('./views/Dashboard'), 'Dashboard');
 const ExplorePage = lazyNamed(() => import('./views/ExplorePage'), 'ExplorePage');
+const PublicDriveLibraryPage = lazyNamed(
+  () => import('./views/PublicDriveLibraryPage'),
+  'PublicDriveLibraryPage'
+);
+const PublicCollectionDetailsPage = lazyNamed(
+  () => import('./views/PublicCollectionDetailsPage'),
+  'PublicCollectionDetailsPage'
+);
 const RecentlyAddedPage = lazyNamed(() => import('./views/RecentlyAddedPage'), 'RecentlyAddedPage');
 const RoomsPage = lazyNamed(() => import('./views/RoomsPage'), 'RoomsPage');
 const ImportSourcePage = lazyNamed(() => import('./views/ImportSourcePage'), 'ImportSourcePage');
@@ -66,8 +74,8 @@ const ProtectedRoute = ({ children }: { children: React.ReactNode }) => {
   return <>{children}</>;
 };
 
-// Admin Route Guard — verifies actual user role from backend /api/auth/me
-const AdminRoute = ({ children }: { children: React.ReactNode }) => {
+// Movbee Team Route Guard — verifies internal Movbee Team privileges from /api/auth/me
+const TeamRoute = ({ children }: { children: React.ReactNode }) => {
   const location = useLocation();
   const token = getToken();
   const [status, setStatus] = useState<'checking' | 'allowed' | 'denied'>('checking');
@@ -82,8 +90,8 @@ const AdminRoute = ({ children }: { children: React.ReactNode }) => {
       .getCurrentUser()
       .then((me) => {
         if (cancelled) return;
-        setAuthData(token, me.username, me.role);
-        setStatus(isAdminRole(me.role) ? 'allowed' : 'denied');
+        setAuthData(token, me.username, me.role, Boolean(me.isTeamMember));
+        setStatus(isTeamMemberUser(me) ? 'allowed' : 'denied');
       })
       .catch(() => {
         if (!cancelled) setStatus('denied');
@@ -98,13 +106,13 @@ const AdminRoute = ({ children }: { children: React.ReactNode }) => {
     const loginUrl = safeTarget
       ? `/login?redirect=${encodeURIComponent(safeTarget)}`
       : '/login';
-    return <Navigate to={loginUrl} state={{ from: safeTarget || '/import-source' }} replace />;
+    return <Navigate to={loginUrl} state={{ from: safeTarget || '/dashboard' }} replace />;
   }
 
   if (status === 'checking') {
     return (
       <div className="min-h-screen bg-[var(--mb-bg-canvas)] text-[var(--mb-text-primary)] flex items-center justify-center p-6">
-        <p className="text-sm text-[var(--mb-text-muted)]">Verifying Administrator access...</p>
+        <p className="text-sm text-[var(--mb-text-muted)]">Verifying Movbee Team access...</p>
       </div>
     );
   }
@@ -116,15 +124,15 @@ const AdminRoute = ({ children }: { children: React.ReactNode }) => {
           <div className="w-12 h-12 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-500 flex items-center justify-center mx-auto">
             <ShieldAlert className="w-6 h-6" aria-hidden="true" />
           </div>
-          <h1 className="text-lg font-bold text-[var(--mb-text-primary)]">Admin Access Restricted</h1>
+          <h1 className="text-lg font-bold text-[var(--mb-text-primary)]">Movbee Team Access Restricted</h1>
           <p className="text-sm text-[var(--mb-text-muted)]">
-            Your account has Viewer permissions and cannot open Administrator pages.
+            This console is restricted to authorized Movbee Team members. Standard accounts manage rooms directly inside Watch Rooms.
           </p>
           <Link
             to="/dashboard"
             className="inline-flex items-center justify-center min-h-[44px] px-5 py-2.5 rounded-xl bg-[#2563eb] hover:bg-[#1d4ed8] text-white text-sm font-semibold transition-colors"
           >
-            Return to Viewer Dashboard
+            Return to Dashboard
           </Link>
         </div>
       </div>
@@ -173,6 +181,22 @@ function App() {
               }
             />
             <Route
+              path="/public-library"
+              element={
+                <ProtectedRoute>
+                  <PublicDriveLibraryPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/public-library/:collectionId"
+              element={
+                <ProtectedRoute>
+                  <PublicCollectionDetailsPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
               path="/recent"
               element={
                 <ProtectedRoute>
@@ -199,17 +223,17 @@ function App() {
             <Route
               path="/import-source"
               element={
-                <AdminRoute>
+                <ProtectedRoute>
                   <ImportSourcePage />
-                </AdminRoute>
+                </ProtectedRoute>
               }
             />
             <Route
               path="/admin"
               element={
-                <AdminRoute>
+                <TeamRoute>
                   <AdminDashboardPage />
-                </AdminRoute>
+                </TeamRoute>
               }
             />
             <Route

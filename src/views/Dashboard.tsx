@@ -9,7 +9,6 @@ import {
   RefreshCw,
   Tv,
   UploadCloud,
-  Users,
 } from 'lucide-react';
 import { AppShell } from '../components/layout/AppShell';
 import {
@@ -27,7 +26,7 @@ import {
   useMediaPlayback,
   type MediaVideoItem,
 } from '../context/MediaPlaybackContext';
-import { api, getRole, getToken, setAuthData, type RoomSummary } from '../services/api';
+import { api, getToken, setAuthData, type RoomSummary } from '../services/api';
 import { classifyRoomJoinError, markRoomJustJoined } from '../utils/roomAccess.ts';
 import type { UserProfileResponse } from '../utils/authValidation.ts';
 import { isPlayableMediaItem } from '../utils/mediaStreamHelpers.ts';
@@ -40,8 +39,6 @@ export const Dashboard: React.FC = () => {
   const navigate = useNavigate();
   const { continueWatching, playVideo } = useMediaPlayback();
 
-  const [role, setRole] = useState<string>(() => getRole() || '');
-  const isAdmin = role === 'ROLE_ADMIN';
   const [userProfile, setUserProfile] = useState<UserProfileResponse | null>(null);
 
   const [rooms, setRooms] = useState<RoomSummary[]>([]);
@@ -104,7 +101,6 @@ export const Dashboard: React.FC = () => {
       .then((me) => {
         if (cancelled) return;
         setUserProfile(me);
-        setRole(me.role);
         setAuthData(token, me.username, me.role, Boolean(me.isTeamMember));
       })
       .catch(() => {});
@@ -219,32 +215,23 @@ export const Dashboard: React.FC = () => {
       <div className="space-y-8">
         {/* Personalized Header + Quick Actions */}
         <PageHeader
-          eyebrow={isAdmin ? 'Host Workspace' : 'Viewer Workspace'}
+          eyebrow="Workspace"
           title={greetingName}
           description={`${rooms.length} active watch ${rooms.length === 1 ? 'room' : 'rooms'} · ${playableVideos.length} playable ${playableVideos.length === 1 ? 'video' : 'videos'}`}
           actions={
             <>
-              {isAdmin ? (
-                <Button variant="brand" size="sm" onClick={() => navigate('/rooms?tab=create')}>
-                  <Plus className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
-                  Create Watch Room
-                </Button>
-              ) : (
-                <Button variant="brand" size="sm" onClick={() => navigate('/rooms?tab=join')}>
-                  <Users className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-                  Join Watch Room
-                </Button>
-              )}
+              <Button variant="brand" size="sm" onClick={() => navigate('/rooms?tab=create')}>
+                <Plus className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
+                Create Watch Room
+              </Button>
               <Button variant="secondary" size="sm" onClick={() => navigate('/rooms?tab=browser')}>
                 <Globe className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
                 Shared Browser
               </Button>
-              {isAdmin && (
-                <Button variant="secondary" size="sm" onClick={() => navigate('/import-source')}>
-                  <UploadCloud className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-                  Import Source
-                </Button>
-              )}
+              <Button variant="secondary" size="sm" onClick={() => navigate('/import-source')}>
+                <UploadCloud className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                Import Source
+              </Button>
             </>
           }
         />
@@ -279,7 +266,7 @@ export const Dashboard: React.FC = () => {
             <FeaturedVideoCard
               video={featuredVideo}
               playlist={recentlyAddedVideos}
-              isAdmin={isAdmin}
+              isAdmin={true}
               onSelectVideo={(video) => setFeaturedVideoId(video.id)}
               onPreviewComplete={handlePreviewComplete}
               onPlay={handlePlayVideo}
@@ -287,12 +274,8 @@ export const Dashboard: React.FC = () => {
                 setWatchTogetherVideo(video);
                 setWatchTogetherOpen(true);
               }}
-              onPrimaryFallbackAction={() =>
-                navigate(isAdmin ? '/rooms?tab=create' : '/rooms?tab=join')
-              }
-              onSecondaryFallbackAction={() =>
-                navigate(isAdmin ? '/import-source' : '/rooms')
-              }
+              onPrimaryFallbackAction={() => navigate('/rooms?tab=create')}
+              onSecondaryFallbackAction={() => navigate('/import-source')}
             />
 
             {/* Compact Library Summary Row */}
@@ -358,18 +341,14 @@ export const Dashboard: React.FC = () => {
             <EmptyState
               icon={<Tv className="w-5 h-5" aria-hidden="true" />}
               title="No active watch rooms"
-              description={
-                isAdmin
-                  ? 'Create a synchronized watch room for videos, YouTube, or Shared Browser.'
-                  : 'Enter a room code in Watch Together whenever a host shares one with you.'
-              }
+              description="Create a synchronized watch room for videos, YouTube, or Shared Browser, or join with a code."
               action={
                 <Button
                   variant="primary"
                   size="sm"
-                  onClick={() => navigate(isAdmin ? '/rooms?tab=create' : '/rooms?tab=join')}
+                  onClick={() => navigate('/rooms?tab=create')}
                 >
-                  {isAdmin ? 'Create Watch Room' : 'Join by Room Code'}
+                  Create Watch Room
                 </Button>
               }
             />
@@ -423,12 +402,10 @@ export const Dashboard: React.FC = () => {
                 description={
                   searchQuery.trim()
                     ? 'Try another keyword or clear your search filter.'
-                    : isAdmin
-                    ? 'Head to Import Source to upload videos or link a Google Drive folder.'
-                    : 'Videos imported by your hosts or added to your rooms appear here.'
+                    : 'Head to Import Source to upload videos or link a Google Drive folder.'
                 }
                 action={
-                  isAdmin && !searchQuery.trim() ? (
+                  !searchQuery.trim() ? (
                     <Button variant="brand" size="sm" onClick={() => navigate('/import-source')}>
                       Open Import Source
                     </Button>
@@ -482,7 +459,7 @@ export const Dashboard: React.FC = () => {
         open={watchTogetherOpen}
         onClose={() => setWatchTogetherOpen(false)}
         video={watchTogetherVideo}
-        isAdmin={isAdmin}
+        isAdmin={true}
         rooms={rooms}
       />
     </AppShell>

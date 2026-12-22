@@ -52,6 +52,7 @@ interface SharedBrowserProps {
   username: string;
   hostUsername: string;
   participants: string[];
+  isRoomAdmin?: boolean;
   hasRoomFullAccess?: boolean;
   sessionScope?: 'shared' | 'youtube';
   onCloseSession?: () => void;
@@ -99,13 +100,14 @@ const SharedBrowserInner: React.FC<SharedBrowserProps> = ({
   username,
   hostUsername,
   participants,
+  isRoomAdmin = false,
   hasRoomFullAccess = false,
   sessionScope = 'shared',
   onCloseSession,
   focusMode: controlledFocusMode,
   onToggleFocusMode,
 }) => {
-  const isHost = Boolean(hostUsername && hostUsername === username);
+  const isHost = Boolean(isRoomAdmin || (hostUsername && hostUsername === username));
   const isYouTubeScope = sessionScope === 'youtube';
 
   const sharedRootRef = useRef<HTMLDivElement | null>(null);

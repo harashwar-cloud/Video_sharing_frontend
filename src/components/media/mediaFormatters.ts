@@ -34,6 +34,13 @@ export const getVideoSourceMeta = (
   source?: string
 ): { label: string; accentClass: string; badgeTone: 'info' | 'brand' | 'neutral' } => {
   const normalized = (source || 'upload').toLowerCase();
+  if (normalized === 'public_library') {
+    return {
+      label: 'Public Library',
+      accentClass: 'bg-[#2563EB]/15 text-[#93C5FD] border-[#2563EB]/30',
+      badgeTone: 'info',
+    };
+  }
   if (normalized === 'drive') {
     return {
       label: 'Google Drive',

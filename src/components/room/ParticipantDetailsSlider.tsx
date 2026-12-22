@@ -8,6 +8,8 @@ import {
   ShieldCheck,
   ShieldX,
   UserMinus,
+  Volume2,
+  VolumeX,
   Wifi,
   X,
 } from 'lucide-react';
@@ -32,6 +34,7 @@ interface ParticipantDetailsSliderProps {
   onLocateOnMap?: (username: string) => void;
   onGrantFullAccess: (member: RoomMemberItem) => void;
   onRevokeFullAccess: (member: RoomMemberItem) => void;
+  onToggleChatMute?: (member: RoomMemberItem) => void;
   onConfirmRemoveMember: (member: RoomMemberItem) => Promise<void> | void;
 }
 
@@ -45,6 +48,7 @@ export const ParticipantDetailsSlider: React.FC<ParticipantDetailsSliderProps> =
   onLocateOnMap,
   onGrantFullAccess,
   onRevokeFullAccess,
+  onToggleChatMute,
   onConfirmRemoveMember,
 }) => {
   const [confirmRemoveOpen, setConfirmRemoveOpen] = useState(false);
@@ -64,9 +68,19 @@ export const ParticipantDetailsSlider: React.FC<ParticipantDetailsSliderProps> =
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [member, confirmRemoveOpen, isRemovingMember, onClose]);
 
-  const roleBadge = member ? formatRoomRoleBadge(member) : 'Viewer';
+  const roleBadge = member ? formatRoomRoleBadge(member) : 'Room Viewer';
+  const memberIsRoomAdmin = Boolean(
+    member &&
+      (member.isCreator ||
+        member.isRoomAdmin ||
+        member.roomRole === 'ROOM_ADMIN' ||
+        member.hasFullAccess)
+  );
   const showPermissionControls = Boolean(
     member && canChangeMemberRoomPermission(canManageRoomPermissions, currentUsername, member)
+  );
+  const showChatMuteControl = Boolean(
+    onToggleChatMute && showPermissionControls && !memberIsRoomAdmin
   );
   const showRemoveButton = Boolean(
     member && canRemoveRoomMember(canManageRoomPermissions, currentUsername, member)
@@ -131,7 +145,7 @@ export const ParticipantDetailsSlider: React.FC<ParticipantDetailsSliderProps> =
                 <div className="flex items-start gap-4 p-4 rounded-2xl bg-[var(--mb-bg-surface)] border border-[var(--mb-border-subtle)]">
                   <UserAvatar
                     username={getParticipantDisplayName(member)}
-                    isHost={member.isCreator}
+                    isHost={memberIsRoomAdmin}
                     size="lg"
                   />
                   <div className="min-w-0 flex-1 space-y-1.5">
@@ -149,16 +163,14 @@ export const ParticipantDetailsSlider: React.FC<ParticipantDetailsSliderProps> =
                         tone={
                           roleBadge === 'Owner'
                             ? 'brand'
-                            : roleBadge === 'Admin'
+                            : roleBadge === 'Room Admin'
                               ? 'info'
                               : 'neutral'
                         }
                       >
                         {roleBadge}
                       </StatusBadge>
-                      <StatusBadge tone={member.hasFullAccess ? 'success' : 'neutral'}>
-                        {member.permissionLabel}
-                      </StatusBadge>
+                      {member.chatMuted && <StatusBadge tone="warning">Chat Muted</StatusBadge>}
                     </div>
                   </div>
                 </div>
@@ -227,27 +239,27 @@ export const ParticipantDetailsSlider: React.FC<ParticipantDetailsSliderProps> =
                     </span>
                   </div>
 
-                  {!member.isCreator && member.hasFullAccess && member.grantedBy && (
+                  {!member.isCreator && memberIsRoomAdmin && member.grantedBy && (
                     <div className="px-4 py-3 text-xs text-[var(--mb-text-muted)]">
-                      Full Access granted by <span className="text-[var(--mb-text-primary)] font-medium">{member.grantedBy}</span>
+                      Room Admin granted by <span className="text-[var(--mb-text-primary)] font-medium">{member.grantedBy}</span>
                     </div>
                   )}
                 </div>
 
-                {/* Admin-Only Access Management Actions */}
+                {/* Room Admin Access Management Actions */}
                 {(showPermissionControls || showRemoveButton) && (
                   <div className="rounded-2xl bg-[var(--mb-bg-surface)] border border-[var(--mb-border-subtle)] p-4 space-y-3">
                     <div className="space-y-0.5">
                       <h4 className="text-xs font-bold uppercase tracking-wider text-[var(--mb-text-muted)]">
-                        Room Access Management
+                        Room Role &amp; Moderation
                       </h4>
                       <p className="text-xs text-[var(--mb-text-placeholder)]">
-                        Controls apply only inside this watchroom.
+                        Permissions apply only inside this watchroom.
                       </p>
                     </div>
 
                     <div className="flex flex-col gap-2">
-                      {showPermissionControls && !member.hasFullAccess && (
+                      {showPermissionControls && !memberIsRoomAdmin && (
                         <Button
                           type="button"
                           variant="primary"
@@ -257,11 +269,11 @@ export const ParticipantDetailsSlider: React.FC<ParticipantDetailsSliderProps> =
                           onClick={() => onGrantFullAccess(member)}
                         >
                           <ShieldCheck className="w-4 h-4" aria-hidden="true" />
-                          Grant Full Access
+                          Make Room Admin
                         </Button>
                       )}
 
-                      {showPermissionControls && member.hasFullAccess && (
+                      {showPermissionControls && memberIsRoomAdmin && (
                         <Button
                           type="button"
                           variant="secondary"
@@ -272,7 +284,26 @@ export const ParticipantDetailsSlider: React.FC<ParticipantDetailsSliderProps> =
                           onClick={() => onRevokeFullAccess(member)}
                         >
                           <ShieldX className="w-4 h-4" aria-hidden="true" />
-                          Revoke Full Access
+                          Revoke Room Admin
+                        </Button>
+                      )}
+
+                      {showChatMuteControl && onToggleChatMute && (
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          fullWidth
+                          loading={isUpdatingPermission}
+                          disabled={isUpdatingPermission || isRemovingMember}
+                          onClick={() => onToggleChatMute(member)}
+                        >
+                          {member.chatMuted ? (
+                            <Volume2 className="w-4 h-4" aria-hidden="true" />
+                          ) : (
+                            <VolumeX className="w-4 h-4" aria-hidden="true" />
+                          )}
+                          {member.chatMuted ? 'Unmute in Chat' : 'Mute in Chat'}
                         </Button>
                       )}
 

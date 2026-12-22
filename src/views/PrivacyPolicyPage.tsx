@@ -86,7 +86,7 @@ export const PrivacyPolicyPage: React.FC = () => {
                 <ul className="list-disc pl-5 space-y-1.5">
                   <li>
                     <strong className="text-[var(--mb-text-primary)] font-medium">Credentials &amp; Profile:</strong>{' '}
-                    Full name, username, verified email address, password hash, and account role (<code className="font-mono text-xs">ROLE_USER</code> or <code className="font-mono text-xs">ROLE_ADMIN</code>).
+                    Full name, username, verified email address, password hash, and per-room role (<code className="font-mono text-xs">ROOM_ADMIN</code> or <code className="font-mono text-xs">ROOM_VIEWER</code>).
                   </li>
                   <li>
                     <strong className="text-[var(--mb-text-primary)] font-medium">Session Storage:</strong> JWT tokens are stored in browser storage to authenticate API and WebSocket connections.
@@ -118,7 +118,7 @@ export const PrivacyPolicyPage: React.FC = () => {
                 3. How We Use Information
               </h2>
               <ul className="list-disc pl-5 space-y-1.5">
-                <li>To verify accounts, authenticate logins, and enforce Viewer, Room Host, and Team roles.</li>
+                <li>To verify accounts, authenticate logins, and enforce room-level Room Admin, Room Viewer, and Movbee Team permissions.</li>
                 <li>To stream authorized media and keep synchronized playback timelines aligned across room members.</li>
                 <li>To deliver room chat, presence indicators, and optional viewer map markers.</li>
                 <li>To enforce Terms, maintain reliability, and answer support requests.</li>

@@ -92,7 +92,13 @@ export function resolveVideoStreamUrl(
   }
   const apiBase = normalizeMediaApiOrigin(rawApiBase);
   if (video.downloadUrl) {
+    if (video.downloadUrl.startsWith('/')) {
+      return `${apiBase}${video.downloadUrl}`;
+    }
     return video.downloadUrl;
+  }
+  if (video.source === 'public_library') {
+    return `${apiBase}/api/public-library/items/${encodeURIComponent(String(video.id))}/stream`;
   }
   if (video.source === 'drive' && video.driveFileId) {
     return `${apiBase}/api/drive/stream/${encodeURIComponent(video.driveFileId)}`;

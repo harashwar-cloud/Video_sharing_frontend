@@ -5,6 +5,7 @@ import {
   ChevronDown,
   Clock,
   Compass,
+  FolderOpen,
   Globe,
   HelpCircle,
   Home,
@@ -60,10 +61,11 @@ const SIDEBAR_COLLAPSE_KEY = 'movbee_sidebar_collapsed_v1';
 const ROUTE_TITLES: Record<string, string> = {
   '/dashboard': 'Home',
   '/explore': 'Explore Media',
+  '/public-library': 'Public Drive Library',
   '/recent': 'Recently Added',
   '/rooms': 'Watch Together',
   '/import-source': 'Import Source',
-  '/admin': 'Admin Console',
+  '/admin': 'Team Console',
   '/profile': 'Profile & Settings',
 };
 
@@ -87,7 +89,6 @@ export const AppShell: React.FC<AppShellProps> = ({
   const [isTeamMember, setIsTeamMember] = useState<boolean>(() =>
     Boolean(userProfile?.isTeamMember ?? getIsTeamMember())
   );
-  const isAdmin = role === 'ROLE_ADMIN';
   const hasTeamAccess = isTeamMemberUser({ role, isTeamMember });
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
@@ -172,7 +173,13 @@ export const AppShell: React.FC<AppShellProps> = ({
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = (onSearchChange ? searchValue || '' : localSearch).trim();
-    if (onSearchChange && (pathname === '/explore' || pathname === '/recent' || pathname === '/dashboard')) {
+    if (
+      onSearchChange &&
+      (pathname === '/explore' ||
+        pathname === '/recent' ||
+        pathname === '/dashboard' ||
+        pathname.startsWith('/public-library'))
+    ) {
       return;
     }
     navigate(trimmed ? `/explore?search=${encodeURIComponent(trimmed)}` : '/explore');
@@ -194,7 +201,9 @@ export const AppShell: React.FC<AppShellProps> = ({
       ? 'Join Room'
       : isCreateTab
         ? 'Create Room'
-        : ROUTE_TITLES[pathname] || 'Workspace';
+        : pathname.startsWith('/public-library/')
+          ? 'Public Collection'
+          : ROUTE_TITLES[pathname] || 'Workspace';
 
   const accountMenuItems: DropdownMenuOption[] = [
     {
@@ -213,16 +222,12 @@ export const AppShell: React.FC<AppShellProps> = ({
           icon: <Settings className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />,
           onClick: () => navigate('/profile#preferences'),
         },
-        ...(isAdmin
-          ? [
-              {
-                id: 'import-source',
-                label: 'Import Source',
-                icon: <UploadCloud className="w-4 h-4 text-[var(--mb-accent-primary)]" strokeWidth={1.75} aria-hidden="true" />,
-                onClick: () => navigate('/import-source'),
-              },
-            ]
-          : []),
+        {
+          id: 'import-source',
+          label: 'Import Source',
+          icon: <UploadCloud className="w-4 h-4 text-[var(--mb-accent-primary)]" strokeWidth={1.75} aria-hidden="true" />,
+          onClick: () => navigate('/import-source'),
+        },
         ...(hasTeamAccess
           ? [
               {
@@ -320,6 +325,22 @@ export const AppShell: React.FC<AppShellProps> = ({
           </Link>
 
           <Link
+            to="/public-library"
+            aria-current={pathname.startsWith('/public-library') ? 'page' : undefined}
+            title="Public Drive Library"
+            className={navLinkClass(pathname.startsWith('/public-library'))}
+          >
+            <span className="flex items-center gap-2.5 min-w-0">
+              <FolderOpen
+                className={`w-4 h-4 shrink-0 ${pathname.startsWith('/public-library') ? 'text-[var(--mb-accent-control)]' : ''}`}
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
+              {!compact && <span className="truncate">Public Drive Library</span>}
+            </span>
+          </Link>
+
+          <Link
             to="/recent"
             aria-current={pathname === '/recent' ? 'page' : undefined}
             title="Recently Added"
@@ -391,48 +412,46 @@ export const AppShell: React.FC<AppShellProps> = ({
             </span>
           </Link>
 
-          {isAdmin && (
-            <Link
-              to="/rooms?tab=create"
-              aria-current={isCreateTab ? 'page' : undefined}
-              title="Create Room"
-              className={navLinkClass(isCreateTab)}
-            >
-              <span className="flex items-center gap-2.5 min-w-0">
-                <Plus className="w-4 h-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                {!compact && <span className="truncate">Create Room</span>}
-              </span>
-            </Link>
-          )}
+          <Link
+            to="/rooms?tab=create"
+            aria-current={isCreateTab ? 'page' : undefined}
+            title="Create Room"
+            className={navLinkClass(isCreateTab)}
+          >
+            <span className="flex items-center gap-2.5 min-w-0">
+              <Plus className="w-4 h-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              {!compact && <span className="truncate">Create Room</span>}
+            </span>
+          </Link>
         </div>
 
-        {isAdmin && (
-          <div className="space-y-0.5">
-            {!compact && (
-              <p className="px-2.5 pb-1 text-[11px] font-medium text-[var(--mb-text-muted)]">
-                Library &amp; Controls
-              </p>
-            )}
-            <Link
-              to="/import-source"
-              aria-current={pathname === '/import-source' ? 'page' : undefined}
-              title="Import Source"
-              className={navLinkClass(pathname === '/import-source')}
-            >
-              <span className="flex items-center gap-2.5 min-w-0">
-                <UploadCloud
-                  className={`w-4 h-4 shrink-0 ${pathname === '/import-source' ? 'text-[var(--mb-accent-primary)]' : ''}`}
-                  strokeWidth={1.75}
-                  aria-hidden="true"
-                />
-                {!compact && <span className="truncate">Import Source</span>}
-              </span>
-            </Link>
+        <div className="space-y-0.5">
+          {!compact && (
+            <p className="px-2.5 pb-1 text-[11px] font-medium text-[var(--mb-text-muted)]">
+              Media &amp; Tools
+            </p>
+          )}
+          <Link
+            to="/import-source"
+            aria-current={pathname === '/import-source' ? 'page' : undefined}
+            title="Import Source"
+            className={navLinkClass(pathname === '/import-source')}
+          >
+            <span className="flex items-center gap-2.5 min-w-0">
+              <UploadCloud
+                className={`w-4 h-4 shrink-0 ${pathname === '/import-source' ? 'text-[var(--mb-accent-primary)]' : ''}`}
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
+              {!compact && <span className="truncate">Import Source</span>}
+            </span>
+          </Link>
 
+          {hasTeamAccess && (
             <Link
               to="/admin"
               aria-current={pathname === '/admin' ? 'page' : undefined}
-              title="Workspace Console"
+              title="Team Console"
               className={navLinkClass(pathname === '/admin')}
             >
               <span className="flex items-center gap-2.5 min-w-0">
@@ -441,14 +460,14 @@ export const AppShell: React.FC<AppShellProps> = ({
                   strokeWidth={1.75}
                   aria-hidden="true"
                 />
-                {!compact && <span className="truncate">Workspace Console</span>}
+                {!compact && <span className="truncate">Team Console</span>}
               </span>
-              {!compact && hasTeamAccess && pendingAdminRequestsCount > 0 && (
+              {!compact && pendingAdminRequestsCount > 0 && (
                 <Badge label={pendingAdminRequestsCount} variant="error" />
               )}
             </Link>
-          </div>
-        )}
+          )}
+        </div>
 
         <div className="space-y-0.5">
           {!compact && (
@@ -499,14 +518,14 @@ export const AppShell: React.FC<AppShellProps> = ({
           className="flex items-center gap-2.5 p-1.5 rounded-lg hover:bg-[var(--mb-bg-elevated)] transition-colors"
           title="Profile & Account Settings"
         >
-          <UserAvatar username={username} isHost={isAdmin} size="sm" showOnlineDot />
+          <UserAvatar username={username} isHost={false} size="sm" showOnlineDot />
           {!compact && (
             <div className="min-w-0 flex-1">
               <p className="text-xs font-medium text-[var(--mb-text-primary)] truncate">
                 {profile?.fullName || username}
               </p>
               <p className="text-[11px] text-[var(--mb-text-muted)] truncate">
-                {isAdmin ? 'Admin Host' : 'Viewer'}
+                {hasTeamAccess ? `@${username} · Movbee Team` : `@${username}`}
               </p>
             </div>
           )}
@@ -615,20 +634,18 @@ export const AppShell: React.FC<AppShellProps> = ({
           {/* Right Toolbar */}
           <div className="flex items-center gap-2 shrink-0">
             <Link
-              to={isAdmin ? '/rooms?tab=create' : '/rooms?tab=join'}
+              to="/rooms?tab=join"
+              className="hidden md:inline-flex min-h-[32px] items-center gap-1.5 px-3 py-1 rounded-lg bg-[var(--mb-bg-surface)] border border-[var(--mb-border-subtle)] hover:border-[var(--mb-border-default)] text-[var(--mb-text-primary)] text-xs font-medium transition-colors"
+            >
+              <Key className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+              Join Room
+            </Link>
+            <Link
+              to="/rooms?tab=create"
               className="hidden md:inline-flex min-h-[32px] items-center gap-1.5 px-3 py-1 rounded-lg bg-[var(--mb-accent-primary)] hover:bg-[var(--mb-accent-primary-hover)] text-white text-xs font-medium transition-colors"
             >
-              {isAdmin ? (
-                <>
-                  <Plus className="w-3.5 h-3.5" strokeWidth={2} aria-hidden="true" />
-                  New Room
-                </>
-              ) : (
-                <>
-                  <Key className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
-                  Join Room
-                </>
-              )}
+              <Plus className="w-3.5 h-3.5" strokeWidth={2} aria-hidden="true" />
+              New Room
             </Link>
 
             <ThemeToggleButton />
@@ -696,7 +713,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                   aria-label="Account menu"
                   className="min-h-[34px] pl-1.5 pr-2 py-1 rounded-lg bg-[var(--mb-bg-surface)] border border-[var(--mb-border-subtle)] hover:border-[var(--mb-border-default)] inline-flex items-center gap-2 transition-colors"
                 >
-                  <UserAvatar username={username} isHost={isAdmin} size="sm" />
+                  <UserAvatar username={username} isHost={false} size="sm" />
                   <span className="hidden sm:inline text-xs font-medium text-[var(--mb-text-primary)] max-w-[100px] truncate">
                     {username}
                   </span>

@@ -12,7 +12,7 @@ import { VideoThumbnail } from './VideoThumbnail';
 interface FeaturedVideoCardProps {
   video?: MediaVideoItem | null;
   playlist?: MediaVideoItem[];
-  isAdmin: boolean;
+  isAdmin?: boolean;
   onSelectVideo?: (video: MediaVideoItem) => void;
   onHeroHoverChange?: (hovered: boolean) => void;
   onPreviewComplete?: () => void;
@@ -25,7 +25,6 @@ interface FeaturedVideoCardProps {
 export const FeaturedVideoCard: React.FC<FeaturedVideoCardProps> = ({
   video,
   playlist = [],
-  isAdmin,
   onSelectVideo,
   onHeroHoverChange,
   onPreviewComplete,
@@ -47,28 +46,17 @@ export const FeaturedVideoCard: React.FC<FeaturedVideoCardProps> = ({
               Start a room or import media to watch together
             </h2>
             <p className="text-sm text-[var(--mb-text-muted)] leading-relaxed">
-              {isAdmin
-                ? 'Upload a video file, import a Google Drive folder, or create a live Watch Together session with shared browsing.'
-                : 'Enter a room code to join a live screening or check back once your workspace host adds new videos.'}
+              Upload a video file, import a Google Drive folder, or create a live Watch Together session with shared browsing.
             </p>
             <div className="pt-2 flex flex-wrap items-center gap-2.5">
               <Button variant="brand" size="md" onClick={onPrimaryFallbackAction}>
-                {isAdmin ? (
-                  <>
-                    <Plus className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-                    Create Watch Room
-                  </>
-                ) : (
-                  <>
-                    <Users className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-                    Join Watch Room
-                  </>
-                )}
+                <Plus className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+                Create Watch Room
               </Button>
               {onSecondaryFallbackAction && (
                 <Button variant="secondary" size="md" onClick={onSecondaryFallbackAction}>
                   <Globe className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-                  {isAdmin ? 'Import Media' : 'Explore Rooms'}
+                  Import Media
                 </Button>
               )}
             </div>

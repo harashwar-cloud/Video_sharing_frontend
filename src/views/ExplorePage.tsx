@@ -14,7 +14,7 @@ import {
 } from '../components/media';
 import { AlertBanner, Button, EmptyState, PageHeader, SkeletonBlock } from '../components/ui';
 import { useMediaPlayback, type MediaVideoItem } from '../context/MediaPlaybackContext';
-import { api, getRole, getToken, setAuthData, type RoomSummary } from '../services/api';
+import { api, getToken, setAuthData, type RoomSummary } from '../services/api';
 import type { UserProfileResponse } from '../utils/authValidation.ts';
 import { isPlayableMediaItem } from '../utils/mediaStreamHelpers.ts';
 
@@ -33,8 +33,6 @@ export const ExplorePage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const { playVideo } = useMediaPlayback();
 
-  const [role, setRole] = useState<string>(() => getRole() || '');
-  const isAdmin = role === 'ROLE_ADMIN';
   const [userProfile, setUserProfile] = useState<UserProfileResponse | null>(null);
 
   const [videos, setVideos] = useState<MediaVideoItem[]>([]);
@@ -94,7 +92,6 @@ export const ExplorePage: React.FC = () => {
       .then((me) => {
         if (cancelled) return;
         setUserProfile(me);
-        setRole(me.role);
         setAuthData(token, me.username, me.role, Boolean(me.isTeamMember));
       })
       .catch(() => {});
@@ -204,11 +201,9 @@ export const ExplorePage: React.FC = () => {
               >
                 Timeline View
               </Link>
-              {isAdmin && (
-                <Button variant="brand" size="sm" onClick={() => navigate('/import-source')}>
-                  Import Media
-                </Button>
-              )}
+              <Button variant="brand" size="sm" onClick={() => navigate('/import-source')}>
+                Import Media
+              </Button>
             </>
           }
         />
@@ -430,7 +425,7 @@ export const ExplorePage: React.FC = () => {
         open={watchTogetherOpen}
         onClose={() => setWatchTogetherOpen(false)}
         video={watchTogetherVideo}
-        isAdmin={isAdmin}
+        isAdmin={true}
         rooms={rooms}
       />
     </AppShell>

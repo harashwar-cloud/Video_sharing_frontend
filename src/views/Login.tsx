@@ -8,7 +8,6 @@ import { GoogleSignInButton } from '../components/GoogleSignInButton';
 import { AlertBanner, BrandLogo, Button, InputField, ThemeToggleButton } from '../components/ui';
 import {
   buildVerifyEmailRoute,
-  isAdminRole,
   isGoogleLinkChallenge,
   type GoogleAccountLinkChallenge,
 } from '../utils/authValidation.ts';
@@ -88,11 +87,7 @@ export const Login: React.FC = () => {
     isTeamMember?: boolean;
   }) => {
     setAuthData(res.token, res.username, res.role, res.isTeamMember);
-    const destination = hasExplicitRedirect
-      ? redirectTarget
-      : isAdminRole(res.role)
-      ? '/import-source'
-      : '/dashboard';
+    const destination = hasExplicitRedirect ? redirectTarget : '/dashboard';
     navigate(destination, { replace: true });
   };
 

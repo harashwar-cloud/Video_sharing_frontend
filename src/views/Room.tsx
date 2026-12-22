@@ -5,7 +5,7 @@ import {
   Tv, Users, Send, Image, Smile, MapPin, BarChart2, MessageSquare,
   LogOut, Copy, Check, Play, CheckCircle2, Clock, Download, FolderOpen,
   RefreshCw, Film, ShieldCheck, ShieldX, Clapperboard, Monitor, Globe,
-  Share2, Lock, AlertCircle, ArrowLeft, Info, ChevronRight, MapPinOff, HardDrive
+  Share2, Lock, Unlock, Settings, Trash2, AlertCircle, ArrowLeft, Info, ChevronRight, MapPinOff, HardDrive
 } from 'lucide-react';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
@@ -41,7 +41,7 @@ import {
   formatRoomRoleBadge,
   getParticipantDisplayName,
 } from '../utils/roomMapHelpers';
-import { api, getRole, getUsername } from '../services/api';
+import { api, getUsername } from '../services/api';
 import { RoomSocketClient } from '../services/websocket';
 import { VideoPlayer } from '../components/VideoPlayer';
 const SharedBrowser = lazy(() =>
@@ -115,7 +115,6 @@ export const Room: React.FC = () => {
   const showToast = useToast();
 
   const username = getUsername() || '';
-  const role = getRole();
 
   // Refs
   const socketClientRef = useRef<RoomSocketClient | null>(null);
@@ -133,14 +132,19 @@ export const Room: React.FC = () => {
 
   // Room states
   const [room, setRoom] = useState<any>(null);
-  // Room owner vs room-level Full Access vs app-level Admin
-  const isAdmin = Boolean(room?.creator?.username && room.creator.username === username);
-  const isAppAdmin = role === 'ROLE_ADMIN';
-  const canManageRoomPermissions = isAdmin || isAppAdmin;
-  const hasRoomFullAccess =
-    isAdmin ||
-    room?.myRoomPermission === 'FULL_ACCESS' ||
-    Boolean(room?.canControlPlayback);
+  // Room Creator vs authorized ROOM_ADMIN vs ROOM_VIEWER (strictly scoped per room)
+  const isCreator = Boolean(
+    room?.isCreator ?? (room?.creator?.username && room.creator.username === username)
+  );
+  const isRoomAdmin = Boolean(
+    isCreator ||
+      room?.myRoomRole === 'ROOM_ADMIN' ||
+      room?.myRoomPermission === 'FULL_ACCESS' ||
+      room?.canControlPlayback
+  );
+  const isAdmin = isCreator;
+  const canManageRoomPermissions = isRoomAdmin;
+  const hasRoomFullAccess = isRoomAdmin;
   const [participants, setParticipants] = useState<string[]>([]);
   const [roomMembers, setRoomMembers] = useState<RoomMemberItem[]>([]);
   const [permissionNotice, setPermissionNotice] = useState<{
@@ -148,7 +152,6 @@ export const Room: React.FC = () => {
     message: string;
   } | null>(null);
   const [grantDialogMember, setGrantDialogMember] = useState<RoomMemberItem | null>(null);
-  const [grantAllowParticipants, setGrantAllowParticipants] = useState(false);
   const [updatingPermissionUser, setUpdatingPermissionUser] = useState<string | null>(null);
   const [chatMessages, setChatMessages] = useState<any[]>([]);
   const [chatInput, setChatInput] = useState('');
@@ -226,6 +229,11 @@ export const Room: React.FC = () => {
   const activeJoinCodeRef = useRef<string>('');
   const [showVideoModal, setShowVideoModal] = useState(false);
   const [showPasswordModal, setShowPasswordModal] = useState(false);
+  const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [settingsNameInput, setSettingsNameInput] = useState('');
+  const [settingsChatLockedInput, setSettingsChatLockedInput] = useState(false);
+  const [isUpdatingSettings, setIsUpdatingSettings] = useState(false);
+  const [settingsStatus, setSettingsStatus] = useState<{ ok: boolean; message: string } | null>(null);
   const [managePasswordInput, setManagePasswordInput] = useState('');
   const [managePasswordStatus, setManagePasswordStatus] = useState<{ ok: boolean; message: string } | null>(null);
   const [isUpdatingPassword, setIsUpdatingPassword] = useState(false);
@@ -248,6 +256,10 @@ export const Room: React.FC = () => {
   const [drivePlaybackError, setDrivePlaybackError] = useState<string | null>(null);
   const [driveConnectNeeded, setDriveConnectNeeded] = useState(false);
   const [drivePlaybackRetryNonce, setDrivePlaybackRetryNonce] = useState(0);
+  const [publicLibraryStreamUrl, setPublicLibraryStreamUrl] = useState<string | null>(null);
+  const [publicLibraryLoading, setPublicLibraryLoading] = useState(false);
+  const [publicLibraryError, setPublicLibraryError] = useState<string | null>(null);
+  const [publicLibraryRetryNonce, setPublicLibraryRetryNonce] = useState(0);
   const [driveOAuthStatus, setDriveOAuthStatus] = useState<DriveOAuthStatus | null>(null);
   const [driveSharingNotice, setDriveSharingNotice] = useState<string | null>(null);
   const [selectingDriveFileId, setSelectingDriveFileId] = useState<string | null>(null);
@@ -386,6 +398,49 @@ export const Room: React.FC = () => {
       driveProviderRef.current?.release().catch(() => {});
     };
   }, []);
+
+  useEffect(() => {
+    if (!roomJoined || currentVideoSource !== 'public_library' || !currentVideoId) {
+      setPublicLibraryStreamUrl(null);
+      setPublicLibraryLoading(false);
+      setPublicLibraryError(null);
+      return;
+    }
+    const existingDownloadUrl = room?.currentVideo?.downloadUrl || '';
+    if (existingDownloadUrl && existingDownloadUrl.includes('pb=') && publicLibraryRetryNonce === 0) {
+      const apiBase = (import.meta.env?.VITE_API_URL || '').replace(/\/$/, '').replace(/\/api$/, '');
+      setPublicLibraryStreamUrl(
+        existingDownloadUrl.startsWith('http') ? existingDownloadUrl : `${apiBase}${existingDownloadUrl}`
+      );
+      setPublicLibraryLoading(false);
+      setPublicLibraryError(null);
+      return;
+    }
+    let cancelled = false;
+    setPublicLibraryLoading(true);
+    setPublicLibraryError(null);
+    api
+      .createPublicLibraryPlaybackSession(String(currentVideoId))
+      .then((res) => {
+        if (cancelled) return;
+        const apiBase = (import.meta.env?.VITE_API_URL || '').replace(/\/$/, '').replace(/\/api$/, '');
+        const full = res.streamUrl.startsWith('http') ? res.streamUrl : `${apiBase}${res.streamUrl}`;
+        setPublicLibraryStreamUrl(full);
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setPublicLibraryStreamUrl(null);
+        setPublicLibraryError(
+          err instanceof Error ? err.message : 'Unable to stream this public library video right now.'
+        );
+      })
+      .finally(() => {
+        if (!cancelled) setPublicLibraryLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [roomJoined, currentVideoSource, currentVideoId, room?.currentVideo?.downloadUrl, publicLibraryRetryNonce]);
 
   // Voluntary room-scoped location sharing state
   const [locationSharingEnabled, setLocationSharingEnabled] = useState(false);
@@ -767,10 +822,10 @@ export const Room: React.FC = () => {
   }, [roomCode]);
 
   useEffect(() => {
-    if (roomJoined && (role === 'ROLE_ADMIN' || hasRoomFullAccess)) {
+    if (roomJoined && isRoomAdmin) {
       loadVideoLibrary();
     }
-  }, [roomJoined, role, hasRoomFullAccess]);
+  }, [roomJoined, isRoomAdmin]);
 
   // Connect WebSockets strictly after room membership is confirmed
   useEffect(() => {
@@ -872,7 +927,13 @@ export const Room: React.FC = () => {
           };
         });
       },
-      onChat: (msg) => { setChatMessages((prev) => [...prev, msg]); },
+      onChat: (msg) => {
+        if (msg?.type === 'CHAT_MESSAGE_DELETED' && msg.messageId) {
+          setChatMessages((prev) => prev.filter((m) => String(m.id) !== String(msg.messageId)));
+          return;
+        }
+        setChatMessages((prev) => [...prev, msg]);
+      },
       onParticipants: (members) => {
         setParticipants(members);
       },
@@ -882,10 +943,51 @@ export const Room: React.FC = () => {
           locations: meta?.locations,
           statusCounts: meta?.statusCounts,
         });
+        const meInList = Array.isArray(members)
+          ? members.find((m) => m.username === username)
+          : undefined;
+        if (meInList) {
+          const nextRoomRole =
+            meInList.roomRole ||
+            (meInList.isCreator || meInList.isRoomAdmin || meInList.hasFullAccess
+              ? 'ROOM_ADMIN'
+              : 'ROOM_VIEWER');
+          const meAdmin = nextRoomRole === 'ROOM_ADMIN';
+          setRoom((prev: any) =>
+            prev
+              ? {
+                  ...prev,
+                  myRoomRole: nextRoomRole,
+                  myRoomPermission: meInList.isCreator
+                    ? 'OWNER'
+                    : meAdmin
+                    ? 'FULL_ACCESS'
+                    : 'STANDARD',
+                  canControlPlayback: meAdmin,
+                  canManageParticipants: meAdmin,
+                  canManageSettings: meAdmin,
+                  canModerateChat: meAdmin,
+                  myChatMuted: Boolean(!meAdmin && meInList.chatMuted),
+                }
+              : prev
+          );
+        }
       },
       onRoomEvent: (evt: RoomSnapshotEvent) => {
         if (evt.statusCounts) {
           setRoomStatusCounts(evt.statusCounts);
+        }
+        if (evt.type === 'ROOM_SETTINGS_UPDATED') {
+          setRoom((prev: any) =>
+            prev
+              ? {
+                  ...prev,
+                  name: typeof evt.name === 'string' && evt.name ? evt.name : prev.name,
+                  chatLocked:
+                    typeof evt.chatLocked === 'boolean' ? evt.chatLocked : prev.chatLocked,
+                }
+              : prev
+          );
         }
         if (evt.type === 'ROOM_LOCATION_SHARING_DISABLED' || evt.type === 'ROOM_MEMBER_LEFT') {
           if (evt.targetUsername) {
@@ -934,22 +1036,28 @@ export const Room: React.FC = () => {
       },
       onPermissions: (evt) => {
         if (evt?.targetUsername === username) {
-          const isFull = evt?.permissionLevel === 'FULL_ACCESS';
+          const isAdminNow =
+            evt?.roomRole === 'ROOM_ADMIN' ||
+            evt?.isRoomAdmin === true ||
+            evt?.permissionLevel === 'FULL_ACCESS';
           setRoom((prev: any) =>
             prev
               ? {
                   ...prev,
-                  myRoomPermission: isFull ? 'FULL_ACCESS' : 'STANDARD',
-                  canControlPlayback: isFull,
-                  canManageParticipants: Boolean(evt?.canManageParticipants),
+                  myRoomRole: isAdminNow ? 'ROOM_ADMIN' : 'ROOM_VIEWER',
+                  myRoomPermission: isAdminNow ? 'FULL_ACCESS' : 'STANDARD',
+                  canControlPlayback: isAdminNow,
+                  canManageParticipants: isAdminNow,
+                  canManageSettings: isAdminNow,
+                  canModerateChat: isAdminNow,
                 }
               : prev
           );
           setPermissionNotice({
-            tone: isFull ? 'success' : 'info',
+            tone: isAdminNow ? 'success' : 'info',
             message:
               evt?.message ||
-              (isFull ? 'Full access has been granted.' : 'Full access has been removed.'),
+              (isAdminNow ? 'Room Admin role granted.' : 'Room Admin role revoked.'),
           });
         }
         api
@@ -1065,7 +1173,7 @@ export const Room: React.FC = () => {
 
   const handleSaveRoomPassword = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!isAdmin) return;
+    if (!isRoomAdmin) return;
     if (!managePasswordInput) {
       setManagePasswordStatus({ ok: false, message: 'Enter a new room password or click Remove Password.' });
       return;
@@ -1085,7 +1193,7 @@ export const Room: React.FC = () => {
   };
 
   const handleRemoveRoomPassword = async () => {
-    if (!isAdmin) return;
+    if (!isRoomAdmin) return;
     setIsUpdatingPassword(true);
     setManagePasswordStatus(null);
     try {
@@ -1097,6 +1205,70 @@ export const Room: React.FC = () => {
       setManagePasswordStatus({ ok: false, message: err.message || 'Failed to remove room password.' });
     } finally {
       setIsUpdatingPassword(false);
+    }
+  };
+
+  const handleSaveRoomSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isRoomAdmin) return;
+    const cleanName = settingsNameInput.trim();
+    if (!cleanName) {
+      setSettingsStatus({ ok: false, message: 'Room name cannot be empty.' });
+      return;
+    }
+    setIsUpdatingSettings(true);
+    setSettingsStatus(null);
+    try {
+      const updated = await api.updateRoomSettings(roomCode, {
+        name: cleanName,
+        chatLocked: settingsChatLockedInput,
+      });
+      setRoom(updated);
+      setSettingsStatus({ ok: true, message: 'Room settings updated.' });
+    } catch (err: any) {
+      setSettingsStatus({ ok: false, message: err?.message || 'Failed to update room settings.' });
+    } finally {
+      setIsUpdatingSettings(false);
+    }
+  };
+
+  const handleToggleChatLock = async () => {
+    if (!isRoomAdmin) return;
+    const nextLocked = !room?.chatLocked;
+    try {
+      const updated = await api.updateRoomSettings(roomCode, { chatLocked: nextLocked });
+      setRoom(updated);
+      setPermissionNotice({
+        tone: 'info',
+        message: nextLocked ? 'Room chat locked for viewers.' : 'Room chat unlocked for viewers.',
+      });
+    } catch (err: any) {
+      setPermissionNotice({ tone: 'error', message: err?.message || 'Could not update chat lock.' });
+    }
+  };
+
+  const handleDeleteChatMessage = async (messageId?: string | number) => {
+    if (!isRoomAdmin || !messageId) return;
+    try {
+      await api.deleteRoomChatMessage(roomCode, String(messageId));
+      setChatMessages((prev) => prev.filter((m) => String(m.id) !== String(messageId)));
+    } catch (err: any) {
+      setPermissionNotice({ tone: 'error', message: err?.message || 'Could not delete message.' });
+    }
+  };
+
+  const handleToggleChatMuteMember = async (member: RoomMemberItem) => {
+    if (!isRoomAdmin || !member?.username) return;
+    setUpdatingPermissionUser(member.username);
+    setPermissionNotice(null);
+    try {
+      const res = await api.moderateRoomMemberChat(roomCode, member.username, !member.chatMuted);
+      applyRoomSnapshot({ members: res.members });
+      setPermissionNotice({ tone: 'info', message: res.message });
+    } catch (err: any) {
+      setPermissionNotice({ tone: 'error', message: err?.message || 'Could not update chat moderation.' });
+    } finally {
+      setUpdatingPermissionUser(null);
     }
   };
 
@@ -1120,7 +1292,7 @@ export const Room: React.FC = () => {
     socketClientRef.current?.sendPlaybackSync(action, time, vid?.id, {
       ...extra,
       provider: vid?.source === 'drive' ? 'google_drive' : vid?.source,
-      fileId: vid?.driveFileId,
+      fileId: vid?.source === 'public_library' ? undefined : vid?.driveFileId,
     });
   };
 
@@ -1238,23 +1410,17 @@ export const Room: React.FC = () => {
     setUpdatingPermissionUser(targetName);
     setPermissionNotice(null);
     try {
-      const res = await api.updateRoomMemberPermission(
-        roomCode,
-        targetName,
-        'FULL_ACCESS',
-        grantAllowParticipants
-      );
+      const res = await api.updateRoomMemberRole(roomCode, targetName, 'ROOM_ADMIN');
       applyRoomSnapshot({ members: res.members, statusCounts: res.statusCounts });
       setPermissionNotice({
         tone: 'success',
-        message: res.message || 'Full access has been granted.',
+        message: res.message || `${targetName} is now a Room Admin.`,
       });
       setGrantDialogMember(null);
-      setGrantAllowParticipants(false);
     } catch (err: any) {
       setPermissionNotice({
         tone: 'error',
-        message: err?.message || 'Could not grant Full Access.',
+        message: err?.message || 'Could not grant Room Admin.',
       });
     } finally {
       setUpdatingPermissionUser(null);
@@ -1266,25 +1432,27 @@ export const Room: React.FC = () => {
     setUpdatingPermissionUser(targetName);
     setPermissionNotice(null);
     try {
-      const res = await api.updateRoomMemberPermission(roomCode, targetName, 'STANDARD', false);
+      const res = await api.updateRoomMemberRole(roomCode, targetName, 'ROOM_VIEWER');
       applyRoomSnapshot({ members: res.members, statusCounts: res.statusCounts });
       setPermissionNotice({
         tone: 'info',
-        message: res.message || 'Full access has been removed.',
+        message: res.message || `Room Admin revoked for ${targetName}.`,
       });
     } catch (err: any) {
       setPermissionNotice({
         tone: 'error',
-        message: err?.message || 'Could not remove Full Access.',
+        message: err?.message || 'Could not revoke Room Admin.',
       });
     } finally {
       setUpdatingPermissionUser(null);
     }
   };
 
+  const isChatBlockedForSelf = !isRoomAdmin && Boolean(room?.chatLocked || room?.myChatMuted);
+
   const handleSendChat = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!chatInput.trim()) return;
+    if (!chatInput.trim() || isChatBlockedForSelf) return;
     socketClientRef.current?.sendChatMessage(chatInput.trim(), 'TEXT');
     socketClientRef.current?.sendTypingStatus('stopped');
     setChatInput('');
@@ -1560,8 +1728,8 @@ export const Room: React.FC = () => {
     }
     setLocalVideoUrl(null);
 
-    // Bypass verification for Admin/Host
-    if (isAdmin) {
+    // Bypass verification for Room Admin / Host
+    if (isRoomAdmin) {
       console.log("[Admin Local File Selection] Skipping verification checks for Admin. Directly selecting video.");
       selectedLocalVideoKeyRef.current = String(vid.id);
       const objUrl = URL.createObjectURL(file);
@@ -1642,8 +1810,8 @@ export const Room: React.FC = () => {
       setVerificationDetails(details);
 
       // Verification decision: all three checks must pass for viewers
-      // For Admin, we don't display errors or block them as requested
-      const verified = isAdmin ? true : (nameMatch && sizeMatch && durationMatch && (checksumMatch !== false));
+      // Room Admins can confirm local files cleanly without viewer blocking
+      const verified = isRoomAdmin ? true : (nameMatch && sizeMatch && durationMatch && (checksumMatch !== false));
 
       console.log("[Verification Debug] Verification checks:", { nameMatch, sizeMatch, durationMatch, checksumMatch });
       console.log("[Verification Debug] Verification result:", verified);
@@ -1863,29 +2031,64 @@ export const Room: React.FC = () => {
       );
     }
 
-    // ── Phase 1+: Direct Server-Uploaded Movie ───────────────────────────────
-    if (vid.source === 'upload') {
+    // ── Phase 1+: Direct Server-Uploaded Movie or Public Library Stream ───────────
+    if (vid.source === 'upload' || vid.source === 'public_library') {
       const apiBase = (import.meta.env?.VITE_API_URL || '').replace(/\/$/, '').replace(/\/api$/, '');
-      const uploadUrl = vid.downloadUrl
-        ? (vid.downloadUrl.startsWith('http') ? vid.downloadUrl : `${apiBase}${vid.downloadUrl}`)
-        : `${apiBase}/api/videos/${vid.id}/stream`;
+      const uploadUrl =
+        vid.source === 'public_library'
+          ? publicLibraryStreamUrl ||
+            (vid.downloadUrl
+              ? (vid.downloadUrl.startsWith('http') ? vid.downloadUrl : `${apiBase}${vid.downloadUrl}`)
+              : `${apiBase}/api/public-library/items/${vid.id}/stream`)
+          : vid.downloadUrl
+            ? (vid.downloadUrl.startsWith('http') ? vid.downloadUrl : `${apiBase}${vid.downloadUrl}`)
+            : `${apiBase}/api/videos/${vid.id}/stream`;
+
+      if (vid.source === 'public_library' && publicLibraryLoading && !publicLibraryStreamUrl) {
+        return (
+          <div className="w-full rounded-2xl border border-[#263044] bg-[#0B0D14] flex flex-col items-center justify-center p-8 text-center gap-3" style={{ aspectRatio: '16/9' }}>
+            <RefreshCw className="w-8 h-8 animate-spin text-[#60a5fa]" aria-hidden="true" />
+            <span className="text-sm font-medium text-slate-200">Connecting Public Library stream...</span>
+          </div>
+        );
+      }
+
+      if (vid.source === 'public_library' && publicLibraryError) {
+        return (
+          <div className="w-full rounded-2xl border border-rose-500/30 bg-[#0B0D14] flex flex-col items-center justify-center p-8 text-center gap-3" style={{ aspectRatio: '16/9' }}>
+            <span className="text-sm font-semibold text-rose-300">{publicLibraryError}</span>
+            <Button type="button" variant="brand" size="sm" onClick={() => setPublicLibraryRetryNonce((n) => n + 1)}>
+              <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+              Retry Stream
+            </Button>
+          </div>
+        );
+      }
+
       return (
         <div className="space-y-5">
           <VideoPlayer
             videoUrl={uploadUrl}
-            crossOrigin="use-credentials"
+            crossOrigin={vid.source === 'upload' ? 'use-credentials' : undefined}
             isAdmin={hasRoomFullAccess}
             isHeartbeatEmitter={hasRoomFullAccess && (!activeControllerUsername || activeControllerUsername === username)}
             clockOffsetMs={clockOffsetMs}
             currentUsername={username}
             videoSource="remote"
             isPlayDisabled={!hasRoomFullAccess}
+            onRetry={() => {
+              if (vid.source === 'public_library') {
+                setPublicLibraryRetryNonce((n) => n + 1);
+              }
+            }}
             onPlaybackChange={handlePlaybackChange}
             syncState={syncState}
           />
           <div className="rounded-2xl bg-[var(--mb-bg-surface)] border border-[var(--mb-border-subtle)] p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4">
             <div className="min-w-0 space-y-1">
-              <StatusBadge tone="neutral">Uploaded Video</StatusBadge>
+              <StatusBadge tone={vid.source === 'public_library' ? 'info' : 'neutral'}>
+                {vid.source === 'public_library' ? 'Public Library' : 'Uploaded Video'}
+              </StatusBadge>
               <h3 className="text-base font-bold text-[var(--mb-text-primary)] truncate">{vid.title}</h3>
             </div>
             {hasRoomFullAccess && (
@@ -2551,6 +2754,9 @@ export const Room: React.FC = () => {
                 {room ? room.name : 'Movbee Watchroom'}
               </h1>
               <div className="flex flex-wrap items-center gap-2 mt-1">
+                <StatusBadge tone={isRoomAdmin ? 'brand' : 'neutral'}>
+                  {isCreator ? 'Creator · Room Admin' : isRoomAdmin ? 'Room Admin' : 'Room Viewer'}
+                </StatusBadge>
                 <span className="text-xs font-medium bg-[var(--mb-bg-surface)] px-2 py-0.5 border border-[var(--mb-border-subtle)] rounded-md font-mono text-[var(--mb-text-secondary)] tabular-nums">
                   {roomCode}
                 </span>
@@ -2612,8 +2818,23 @@ export const Room: React.FC = () => {
 
           <div className="flex flex-wrap items-center gap-2">
             <ThemeToggleButton />
-            {isAdmin && (
+            {isRoomAdmin && (
               <>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    setSettingsNameInput(room?.name || '');
+                    setSettingsChatLockedInput(Boolean(room?.chatLocked));
+                    setSettingsStatus(null);
+                    setShowSettingsModal(true);
+                  }}
+                  title="Room Settings"
+                >
+                  <Settings className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Settings</span>
+                </Button>
                 <Button
                   type="button"
                   variant="secondary"
@@ -2725,6 +2946,7 @@ export const Room: React.FC = () => {
                       username={username}
                       hostUsername={room?.creator?.username || ''}
                       participants={participants}
+                      isRoomAdmin={isRoomAdmin}
                       hasRoomFullAccess={hasRoomFullAccess}
                       sessionScope={workspaceMode === 'youtube' ? 'youtube' : 'shared'}
                       onCloseSession={
@@ -2823,6 +3045,38 @@ export const Room: React.FC = () => {
                     exit={{ opacity: 0 }}
                     className="flex-1 flex flex-col overflow-hidden"
                   >
+                    {(isRoomAdmin || room?.chatLocked || room?.myChatMuted) && (
+                      <div className="px-4 py-2 border-b border-[var(--mb-border-subtle)] bg-[var(--mb-bg-nav)] flex items-center justify-between gap-2 text-xs">
+                        <span className="text-[var(--mb-text-muted)]">
+                          {room?.chatLocked
+                            ? 'Chat locked for viewers'
+                            : room?.myChatMuted
+                            ? 'You are muted in chat'
+                            : 'Chat moderation active'}
+                        </span>
+                        {isRoomAdmin && (
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => void handleToggleChatLock()}
+                            className="!min-h-[28px] !px-2.5 !py-1 !text-[11px]"
+                          >
+                            {room?.chatLocked ? (
+                              <>
+                                <Unlock className="w-3 h-3" aria-hidden="true" />
+                                Unlock Chat
+                              </>
+                            ) : (
+                              <>
+                                <Lock className="w-3 h-3" aria-hidden="true" />
+                                Lock Chat
+                              </>
+                            )}
+                          </Button>
+                        )}
+                      </div>
+                    )}
                     <div className="flex-1 overflow-y-auto p-4 space-y-4">
                       {chatMessages.map((msg, idx) => {
                         const isSystem = msg.type === 'JOIN' || msg.type === 'LEAVE';
@@ -2841,9 +3095,22 @@ export const Room: React.FC = () => {
                             key={msg.id || idx}
                             className={`flex flex-col ${isSelf ? 'items-end' : 'items-start'}`}
                           >
-                            <span className="text-xs text-[var(--mb-text-muted)] font-semibold mb-1 px-1">
-                              {msg.sender}
-                            </span>
+                            <div className="flex items-center gap-2 mb-1 px-1">
+                              <span className="text-xs text-[var(--mb-text-muted)] font-semibold">
+                                {msg.sender}
+                              </span>
+                              {isRoomAdmin && msg.id && (
+                                <button
+                                  type="button"
+                                  aria-label={`Delete message from ${msg.sender}`}
+                                  title="Delete message"
+                                  onClick={() => void handleDeleteChatMessage(msg.id)}
+                                  className="text-[var(--mb-text-muted)] hover:text-rose-500 transition-colors p-0.5 rounded"
+                                >
+                                  <Trash2 className="w-3 h-3" aria-hidden="true" />
+                                </button>
+                              )}
+                            </div>
                             <div
                               className={`px-3.5 py-2.5 rounded-xl max-w-[88%] text-sm leading-relaxed ${
                                 isSelf
@@ -2910,6 +3177,7 @@ export const Room: React.FC = () => {
                           tooltip="Upload Image"
                           variant="ghost"
                           size="sm"
+                          isDisabled={isChatBlockedForSelf}
                           onClick={() => fileInputRef.current?.click()}
                         />
                         <input
@@ -2925,6 +3193,7 @@ export const Room: React.FC = () => {
                           tooltip="Add Emoji"
                           variant="ghost"
                           size="sm"
+                          isDisabled={isChatBlockedForSelf}
                           aria-expanded={isEmojiOpen}
                           onClick={() => setIsEmojiOpen(!isEmojiOpen)}
                         />
@@ -2933,8 +3202,15 @@ export const Room: React.FC = () => {
                           value={chatInput}
                           onChange={handleChatInputChange}
                           aria-label="Chat message"
-                          placeholder="Type a message..."
-                          className="flex-1 min-h-[38px] px-3.5 py-2 bg-[var(--mb-bg-input)] border border-[var(--mb-border-default)] focus:border-[var(--mb-focus-ring)] rounded-xl text-sm text-[var(--mb-text-primary)] placeholder-[var(--mb-text-placeholder)] transition-colors"
+                          disabled={isChatBlockedForSelf}
+                          placeholder={
+                            room?.myChatMuted && !isRoomAdmin
+                              ? 'You are muted in chat'
+                              : room?.chatLocked && !isRoomAdmin
+                              ? 'Chat is locked by Room Admin'
+                              : 'Type a message...'
+                          }
+                          className="flex-1 min-h-[38px] px-3.5 py-2 bg-[var(--mb-bg-input)] border border-[var(--mb-border-default)] focus:border-[var(--mb-focus-ring)] rounded-xl text-sm text-[var(--mb-text-primary)] placeholder-[var(--mb-text-placeholder)] transition-colors disabled:opacity-60"
                         />
                         <IconButton
                           type="submit"
@@ -2942,7 +3218,7 @@ export const Room: React.FC = () => {
                           label="Send message"
                           variant="primary"
                           size="sm"
-                          isDisabled={!chatInput.trim()}
+                          isDisabled={isChatBlockedForSelf || !chatInput.trim()}
                         />
                       </div>
                     </form>
@@ -2964,9 +3240,9 @@ export const Room: React.FC = () => {
                           Room Members
                         </h3>
                         <p className="text-xs text-[var(--mb-text-muted)]">
-                          {isAdmin || isAppAdmin
-                            ? 'Grant or revoke Full Access for this room.'
-                            : 'View everyone in this room and their controls.'}
+                          {isRoomAdmin
+                            ? 'Manage Room Admin roles, chat moderation, and participants for this room.'
+                            : 'View everyone in this room and their room role.'}
                         </p>
                       </div>
                       <Button
@@ -2991,8 +3267,9 @@ export const Room: React.FC = () => {
                         : participants.map((p) => ({
                             username: p,
                             fullName: p,
-                            accountRole: 'ROLE_USER',
-                            accountTypeLabel: p === room?.creator?.username ? ('Admin' as const) : ('Viewer' as const),
+                            roomRole: p === room?.creator?.username ? ('ROOM_ADMIN' as const) : ('ROOM_VIEWER' as const),
+                            isRoomAdmin: p === room?.creator?.username,
+                            roomRoleLabel: p === room?.creator?.username ? 'Room Admin' : 'Room Viewer',
                             isCreator: p === room?.creator?.username,
                             online: true,
                             locationSharingEnabled: false,
@@ -3000,8 +3277,8 @@ export const Room: React.FC = () => {
                             permissionLevel: p === room?.creator?.username ? ('OWNER' as const) : ('STANDARD' as const),
                             permissionLabel:
                               p === room?.creator?.username
-                                ? 'Authorized Administrative Access'
-                                : 'Standard Room Access',
+                                ? 'Room Owner'
+                                : 'Room Viewer',
                             hasFullAccess: p === room?.creator?.username,
                             canManageParticipants: p === room?.creator?.username,
                           }))
@@ -3032,7 +3309,7 @@ export const Room: React.FC = () => {
                               <div className="flex items-center gap-2.5 min-w-0">
                                 <UserAvatar
                                   username={getParticipantDisplayName(member)}
-                                  isHost={member.isCreator || member.accountTypeLabel === 'Admin'}
+                                  isHost={Boolean(member.isCreator || member.isRoomAdmin || member.hasFullAccess)}
                                   size="md"
                                 />
                                 <div className="min-w-0">
@@ -3044,7 +3321,7 @@ export const Room: React.FC = () => {
                                       tone={
                                         roleBadge === 'Owner'
                                           ? 'brand'
-                                          : roleBadge === 'Admin'
+                                          : roleBadge === 'Room Admin'
                                             ? 'info'
                                             : 'neutral'
                                       }
@@ -3382,7 +3659,7 @@ export const Room: React.FC = () => {
       </Dialog>
 
       {/* Native Accessible Room Password Protection Modal */}
-      {isAdmin && (
+      {isRoomAdmin && (
         <Dialog
           open={showPasswordModal}
           onClose={() => {
@@ -3395,7 +3672,7 @@ export const Room: React.FC = () => {
           title="Room Password Protection"
           subtitle={
             room?.isPasswordProtected
-              ? 'Password is currently active. Only you (creator) bypass it.'
+              ? 'Password is currently active. Only the room creator bypasses it automatically.'
               : 'Open room — set a password to require verification from other users.'
           }
           maxWidthClass="max-w-md"
@@ -3453,14 +3730,69 @@ export const Room: React.FC = () => {
         </Dialog>
       )}
 
-      {/* Grant Full Access Confirmation Dialog */}
+      {/* Room Settings Modal (Room Admin only) */}
+      {isRoomAdmin && (
+        <Dialog
+          open={showSettingsModal}
+          onClose={() => {
+            if (!isUpdatingSettings) {
+              setSettingsStatus(null);
+              setShowSettingsModal(false);
+            }
+          }}
+          title="Room Settings"
+          subtitle="Settings apply strictly to this watchroom."
+          maxWidthClass="max-w-md"
+        >
+          <div className="space-y-4">
+            {settingsStatus && (
+              <AlertBanner
+                tone={settingsStatus.ok ? 'success' : 'error'}
+                message={settingsStatus.message}
+              />
+            )}
+            <form onSubmit={handleSaveRoomSettings} className="space-y-4">
+              <InputField
+                label="Room Name"
+                value={settingsNameInput}
+                onChange={(e) => setSettingsNameInput(e.target.value)}
+                placeholder="Enter room name"
+                disabled={isUpdatingSettings}
+                required
+              />
+              <label className="flex items-start gap-2.5 rounded-xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-elevated)] p-3 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={settingsChatLockedInput}
+                  onChange={(e) => setSettingsChatLockedInput(e.target.checked)}
+                  className="mt-0.5 rounded border-[var(--mb-border-default)] bg-[var(--mb-bg-surface)] accent-[var(--mb-accent-primary)]"
+                />
+                <span className="text-xs text-[var(--mb-text-secondary)]">
+                  Lock chat for Room Viewers (only Room Admins can send chat messages)
+                </span>
+              </label>
+              <Button
+                type="submit"
+                variant="primary"
+                fullWidth
+                loading={isUpdatingSettings}
+                disabled={isUpdatingSettings}
+              >
+                Save Settings
+              </Button>
+            </form>
+          </div>
+        </Dialog>
+      )}
+
+      {/* Grant Room Admin Confirmation Dialog */}
       <Dialog
         open={Boolean(grantDialogMember)}
         onClose={() => {
           if (!updatingPermissionUser) setGrantDialogMember(null);
         }}
-        title={`Grant Full Access to ${grantDialogMember?.username || ''}`}
-        subtitle="Full Access applies only inside this room and never grants site-wide Admin rights."
+        title={`Make ${grantDialogMember?.username || ''} a Room Admin`}
+        subtitle="Room Admin permissions apply only inside this room and never grant Movbee Team or global rights."
         maxWidthClass="max-w-md"
         footer={
           <>
@@ -3480,7 +3812,7 @@ export const Room: React.FC = () => {
               loading={Boolean(updatingPermissionUser)}
               onClick={handleConfirmGrantFullAccess}
             >
-              Confirm Grant Full Access
+              Confirm Room Admin
             </Button>
           </>
         }
@@ -3494,19 +3826,6 @@ export const Room: React.FC = () => {
               ))}
             </ul>
           </div>
-
-          <label className="flex items-start gap-2.5 rounded-xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-elevated)] p-3 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={grantAllowParticipants}
-              onChange={(e) => setGrantAllowParticipants(e.target.checked)}
-              className="mt-0.5 rounded border-[var(--mb-border-default)] bg-[var(--mb-bg-surface)] accent-[var(--mb-accent-primary)]"
-            />
-            <span className="text-xs text-[var(--mb-text-secondary)]">
-              Also allow {grantDialogMember?.username || 'this member'} to remove participants from
-              this room
-            </span>
-          </label>
         </div>
       </Dialog>
 
@@ -3530,10 +3849,10 @@ export const Room: React.FC = () => {
         onClose={() => setSelectedParticipantUsername(null)}
         onLocateOnMap={handleLocateParticipantOnMap}
         onGrantFullAccess={(m) => {
-          setGrantAllowParticipants(false);
           setGrantDialogMember(m);
         }}
         onRevokeFullAccess={(m) => handleRevokeFullAccess(m.username)}
+        onToggleChatMute={handleToggleChatMuteMember}
         onConfirmRemoveMember={handleConfirmRemoveMember}
       />
 

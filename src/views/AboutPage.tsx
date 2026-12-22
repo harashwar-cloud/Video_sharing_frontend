@@ -55,9 +55,9 @@ export const AboutPage: React.FC = () => {
     },
     {
       icon: Lock,
-      title: 'Role & Access Isolation',
+      title: 'Room-Level Access Isolation',
       description:
-        'Separate Viewer, Room Host (Admin), and Movbee Team permissions keep room management and accounts strictly scoped.',
+        'Independent per-room Room Admin and Room Viewer permissions keep watch-room settings, passwords, and moderation scoped to each room.',
     },
   ];
 
@@ -93,10 +93,12 @@ export const AboutPage: React.FC = () => {
             <h2 className="text-xl font-semibold text-[var(--mb-text-primary)]">Why Movbee Exists</h2>
             <p className="text-sm text-[var(--mb-text-secondary)] leading-relaxed">
               Teams and friends often juggle separate chat apps, cloud folders, and video tools just to
-              watch one clip together. Movbee unifies those pieces inside an access-controlled room with
-              clear roles for <strong className="text-[var(--mb-text-primary)] font-medium">Viewers</strong>,{' '}
-              <strong className="text-[var(--mb-text-primary)] font-medium">Room Hosts (Admins)</strong>, and{' '}
-              <strong className="text-[var(--mb-text-primary)] font-medium">Movbee Team</strong> operators.
+              watch one clip together. Movbee gives every standard account full access to create and join rooms,
+              with independent{' '}
+              <strong className="text-[var(--mb-text-primary)] font-medium">Room Admin</strong> and{' '}
+              <strong className="text-[var(--mb-text-primary)] font-medium">Room Viewer</strong> controls per
+              room alongside{' '}
+              <strong className="text-[var(--mb-text-primary)] font-medium">Movbee Team</strong> support operations.
             </p>
           </div>
         </section>

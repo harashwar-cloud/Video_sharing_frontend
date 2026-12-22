@@ -10,7 +10,7 @@ interface WatchTogetherModalProps {
   open: boolean;
   onClose: () => void;
   video: MediaVideoItem | null;
-  isAdmin: boolean;
+  isAdmin?: boolean;
   rooms: RoomSummary[];
 }
 
@@ -18,7 +18,7 @@ export const WatchTogetherModal: React.FC<WatchTogetherModalProps> = ({
   open,
   onClose,
   video,
-  isAdmin,
+  isAdmin = true,
   rooms,
 }) => {
   const navigate = useNavigate();
@@ -45,7 +45,7 @@ export const WatchTogetherModal: React.FC<WatchTogetherModalProps> = ({
 
   const handleCreateWithVideo = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!roomName.trim() || !isAdmin) return;
+    if (!roomName.trim()) return;
     setBusy(true);
     setError('');
     try {
@@ -115,16 +115,12 @@ export const WatchTogetherModal: React.FC<WatchTogetherModalProps> = ({
       open={open}
       onClose={onClose}
       title={video ? `Watch "${video.title}" Together` : 'Start Watch Together Session'}
-      subtitle={
-        isAdmin
-          ? 'Create a synchronized watch room or jump straight into an active session.'
-          : 'Enter a room code or pick an active room below to watch together in sync.'
-      }
+      subtitle="Create a synchronized watch room or jump straight into an active session."
     >
       <div className="space-y-5">
         {error && <AlertBanner tone="error">{error}</AlertBanner>}
 
-        {isAdmin && (
+        {isAdmin !== false && (
           <form onSubmit={handleCreateWithVideo} className="space-y-3 rounded-xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-muted)] p-4">
             <h3 className="text-sm font-semibold text-[var(--mb-text-primary)] flex items-center gap-2">
               <Plus className="h-4 w-4 text-[var(--mb-accent-primary)]" aria-hidden="true" />

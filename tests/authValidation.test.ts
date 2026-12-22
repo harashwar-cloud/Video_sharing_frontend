@@ -257,7 +257,7 @@ test('temporary registration lock copy and error classification work cleanly', (
   assert.equal(EMAIL_REGISTRATION_LOCKED_TITLE, 'Google Account Creation Only');
   assert.equal(
     EMAIL_REGISTRATION_LOCKED_MESSAGE,
-    'Email and password signup is temporarily unavailable. Choose Viewer or Admin and continue with Google below.'
+    'Email and password signup is temporarily unavailable. Continue with Google below to create your Movbee account.'
   );
 
   assert.equal(isRegistrationDisabledError({ status: 503, code: 'REGISTRATION_DISABLED' }), true);

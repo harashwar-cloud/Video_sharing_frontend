@@ -102,8 +102,7 @@ export function canRemoveRoomMember(
     canManageRoomPermissions &&
       member &&
       !member.isCreator &&
-      member.username !== currentUsername &&
-      member.accountRole !== 'ROLE_ADMIN'
+      member.username !== currentUsername
   );
 }
 
@@ -112,7 +111,14 @@ export function getParticipantDisplayName(member: Pick<RoomMemberItem, 'fullName
   return full || member.username;
 }
 
-export function formatRoomRoleBadge(member: RoomMemberItem): 'Owner' | 'Admin' | 'Viewer' {
+export function formatRoomRoleBadge(member: RoomMemberItem): 'Owner' | 'Room Admin' | 'Room Viewer' {
   if (member.isCreator) return 'Owner';
-  return member.accountTypeLabel === 'Admin' ? 'Admin' : 'Viewer';
+  if (
+    member.isRoomAdmin ||
+    member.roomRole === 'ROOM_ADMIN' ||
+    member.permissionLevel === 'FULL_ACCESS'
+  ) {
+    return 'Room Admin';
+  }
+  return 'Room Viewer';
 }

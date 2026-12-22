@@ -13,22 +13,26 @@ import {
 import { isTeamMemberUser } from '../src/utils/authValidation.ts';
 import {
   getNextPlaylistVideo,
+  getVideoSourceMeta,
   shuffleMediaItems,
 } from '../src/components/media/mediaFormatters.ts';
 
 describe('UI Redesign & Navigation Regression Guards', () => {
-  it('resolves /rooms intent safely from query parameters and role', () => {
+  it('resolves /rooms intent safely from query parameters for all authenticated users', () => {
     assert.equal(resolveRoomsIntent(new URLSearchParams('tab=browser'), false), 'browser');
     assert.equal(resolveRoomsIntent(new URLSearchParams('tab=browser'), true), 'browser');
-    assert.equal(resolveRoomsIntent(new URLSearchParams('action=create'), false), 'join');
+    assert.equal(resolveRoomsIntent(new URLSearchParams('action=create'), false), 'create');
     assert.equal(resolveRoomsIntent(new URLSearchParams('action=create'), true), 'create');
     assert.equal(resolveRoomsIntent(new URLSearchParams('tab=join'), true), 'join');
     assert.equal(resolveRoomsIntent(new URLSearchParams(''), true), 'create');
-    assert.equal(resolveRoomsIntent(new URLSearchParams(''), false), 'join');
+    assert.equal(resolveRoomsIntent(new URLSearchParams(''), false), 'create');
   });
 
   it('preserves safe app redirect paths including /recent while blocking /admin and unsafe targets', () => {
     assert.equal(sanitizeRedirectPath('/recent'), '/recent');
+    assert.equal(sanitizeRedirectPath('/public-library'), '/public-library');
+    assert.equal(sanitizeRedirectPath('/public-library/676f1234567890abcdef1234'), '/public-library/676f1234567890abcdef1234');
+    assert.equal(sanitizeRedirectPath('/public-library/bad/../../evil'), '/dashboard');
     assert.equal(sanitizeRedirectPath('/admin'), '/dashboard');
     assert.equal(sanitizeRedirectPath('/import-source'), '/import-source');
     assert.equal(sanitizeRedirectPath('/explore'), '/explore');
@@ -77,6 +81,18 @@ describe('UI Redesign & Navigation Regression Guards', () => {
       resolveVideoStreamUrl({ id: 'v42', source: 'upload' }, 'https://api.movbee.test/api'),
       'https://api.movbee.test/api/videos/v42/stream'
     );
+    assert.equal(
+      resolveVideoStreamUrl(
+        { id: 'pub123', source: 'public_library', downloadUrl: '/api/public-library/items/pub123/stream?pb=sig' },
+        'https://api.movbee.test/api'
+      ),
+      'https://api.movbee.test/api/public-library/items/pub123/stream?pb=sig'
+    );
+    assert.equal(
+      resolveVideoStreamUrl({ id: 'pub456', source: 'public_library' }, 'https://api.movbee.test/api'),
+      'https://api.movbee.test/api/public-library/items/pub456/stream'
+    );
+    assert.equal(getVideoSourceMeta('public_library').label, 'Public Library');
     assert.equal(
       resolveVideoStreamUrl({ id: 'local1', source: 'local' }, 'https://api.movbee.test/api'),
       null

@@ -32,7 +32,13 @@ export const VideoThumbnail: React.FC<VideoThumbnailProps> = ({
   onPreviewComplete,
   fallback,
 }) => {
-  const initialSrc = video.thumbnailUrl || null;
+  const rawInitialSrc = video.thumbnailUrl || null;
+  const isPublicLibrary = (video.source || '').toLowerCase() === 'public_library';
+  const initialNeedsAuthorizedFetch = Boolean(
+    rawInitialSrc &&
+      (isPublicLibrary || rawInitialSrc.includes('/api/public-library/'))
+  );
+  const initialSrc = initialNeedsAuthorizedFetch ? null : rawInitialSrc;
   const [src, setSrc] = useState<string | null>(initialSrc);
   const [triedProxy, setTriedProxy] = useState(false);
   const [triedVideoFrame, setTriedVideoFrame] = useState(false);
@@ -58,7 +64,6 @@ export const VideoThumbnail: React.FC<VideoThumbnailProps> = ({
       URL.revokeObjectURL(objectUrlRef.current);
       objectUrlRef.current = null;
     }
-    setSrc(video.thumbnailUrl || null);
     setTriedProxy(false);
     setTriedVideoFrame(false);
     setIsHovered(false);
@@ -66,8 +71,41 @@ export const VideoThumbnail: React.FC<VideoThumbnailProps> = ({
     setAuthorizedPreviewUrl(null);
     void previewProviderRef.current?.release();
     previewProviderRef.current = null;
+
+    if (video.thumbnailUrl && (video.source || '').toLowerCase() === 'public_library') {
+      let cancelled = false;
+      const pubIdx = video.thumbnailUrl.indexOf('/api/public-library/');
+      const endpoint =
+        pubIdx >= 0
+          ? video.thumbnailUrl.slice(pubIdx + 4)
+          : video.thumbnailUrl.startsWith('/api/')
+            ? video.thumbnailUrl.slice(4)
+            : video.thumbnailUrl;
+      setSrc(null);
+      setFailed(true);
+      api
+        .fetchAuthorizedBlobUrl(endpoint)
+        .then((blobUrl) => {
+          if (cancelled) {
+            URL.revokeObjectURL(blobUrl);
+            return;
+          }
+          if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current);
+          objectUrlRef.current = blobUrl;
+          setSrc(blobUrl);
+          setFailed(false);
+        })
+        .catch(() => {
+          if (!cancelled) setFailed(true);
+        });
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    setSrc(video.thumbnailUrl || null);
     setFailed(!video.thumbnailUrl);
-  }, [video.id, video.thumbnailUrl, video.driveFileId]);
+  }, [video.id, video.thumbnailUrl, video.driveFileId, video.source]);
 
   // Native video requests cannot attach the app's Bearer token. Create the same
   // short-lived, per-user Drive playback session used by the room player first.
@@ -288,5 +326,5 @@ export const VideoThumbnail: React.FC<VideoThumbnailProps> = ({
 };
 
 function isVideoSource(source?: string): boolean {
-  return ['upload', 'drive'].includes((source || '').toLowerCase());
+  return ['upload', 'drive', 'public_library'].includes((source || '').toLowerCase());
 }

@@ -91,7 +91,7 @@ export const TermsPage: React.FC = () => {
                 3. Account Usage &amp; Roles
               </h2>
               <p>
-                Users must be at least <PlaceholderValue value={siteInfo.minimumAge} /> years old. Viewer accounts join rooms and chat; Host/Admin accounts upload or link media and host rooms; you are responsible for keeping your credentials secure.
+                Users must be at least <PlaceholderValue value={siteInfo.minimumAge} /> years old. Every registered Movbee user may import media, create watch rooms (becoming Room Admin for that room), or join existing rooms (becoming Room Viewer); you are responsible for keeping your credentials secure.
               </p>
             </section>
 

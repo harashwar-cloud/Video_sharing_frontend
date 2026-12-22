@@ -151,7 +151,6 @@ export const ProfilePage: React.FC = () => {
     navigate('/');
   };
 
-  const isAdmin = profile?.role === 'ROLE_ADMIN';
   const hasTeamAccess = isTeamMemberUser(profile);
 
   return (
@@ -181,15 +180,12 @@ export const ProfilePage: React.FC = () => {
             {/* Profile Identity Strip */}
             <section className="rounded-xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="flex items-center gap-4 min-w-0">
-                <UserAvatar username={profile.username} isHost={isAdmin} size="lg" />
+                <UserAvatar username={profile.username} isHost={false} size="lg" />
                 <div className="min-w-0 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <h2 className="text-lg font-semibold text-[var(--mb-text-primary)] truncate">
                       {profile.fullName || profile.username}
                     </h2>
-                    <StatusBadge tone={isAdmin ? 'brand' : 'neutral'} dot>
-                      {isAdmin ? 'Admin' : 'Viewer'}
-                    </StatusBadge>
                     {hasTeamAccess && <StatusBadge tone="info">Movbee Team</StatusBadge>}
                     {profile.emailVerified && (
                       <StatusBadge tone="success">
@@ -208,17 +204,17 @@ export const ProfilePage: React.FC = () => {
                 </div>
               </div>
 
-              {isAdmin && (
-                <div className="flex flex-wrap gap-2 shrink-0">
-                  <Button variant="secondary" size="sm" onClick={() => navigate('/import-source')}>
-                    Import Source
-                  </Button>
+              <div className="flex flex-wrap gap-2 shrink-0">
+                <Button variant="secondary" size="sm" onClick={() => navigate('/import-source')}>
+                  Import Source
+                </Button>
+                {hasTeamAccess && (
                   <Button variant="ghost" size="sm" onClick={() => navigate('/admin')}>
                     <ShieldCheck className="w-3.5 h-3.5 text-[var(--mb-accent-control)]" aria-hidden="true" />
-                    Console
+                    Team Console
                   </Button>
-                </div>
-              )}
+                )}
+              </div>
             </section>
 
             {/* Auth Details + Appearance Preferences */}
@@ -234,9 +230,9 @@ export const ProfilePage: React.FC = () => {
                 </h3>
                 <dl className="space-y-2.5 text-xs">
                   <div className="flex items-center justify-between py-1.5 border-b border-[var(--mb-border-subtle)]">
-                    <dt className="text-[var(--mb-text-muted)]">Account Role</dt>
+                    <dt className="text-[var(--mb-text-muted)]">Workspace Access</dt>
                     <dd className="font-medium text-[var(--mb-text-primary)]">
-                      {isAdmin ? 'Admin (Host)' : 'Viewer'}
+                      {hasTeamAccess ? 'Standard + Movbee Team' : 'Full Standard Access'}
                     </dd>
                   </div>
                   <div className="flex items-center justify-between py-1.5 border-b border-[var(--mb-border-subtle)]">

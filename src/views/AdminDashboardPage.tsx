@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import {
   Clock,
   Film,
+  Flag,
   HardDrive,
   History,
   RefreshCw,
@@ -11,10 +12,8 @@ import {
   Trash2,
   Tv,
   UploadCloud,
-  UserCheck,
   Users,
 } from 'lucide-react';
-import { CheckboxInput } from '@astryxdesign/core/CheckboxInput';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { Tab, TabList } from '@astryxdesign/core/TabList';
 import { TextArea } from '@astryxdesign/core/TextArea';
@@ -40,8 +39,9 @@ import {
   UserAvatar,
 } from '../components/ui';
 import { useMediaPlayback, type MediaVideoItem } from '../context/MediaPlaybackContext';
-import { api, getToken, setAuthData, type RoomSummary } from '../services/api';
+import { api, getToken, setAuthData, type PublicLibraryReport, type RoomSummary } from '../services/api';
 import { formatDriveUserError } from '../utils/googleDriveHelpers';
+import { formatRoomRoleBadge } from '../utils/roomMapHelpers';
 import {
   isTeamMemberUser,
   ROOM_FULL_ACCESS_CAPABILITIES_COPY,
@@ -50,7 +50,7 @@ import {
   type UserProfileResponse,
 } from '../utils/authValidation.ts';
 
-type AdminSectionTab = 'overview' | 'users' | 'rooms' | 'history';
+type AdminSectionTab = 'overview' | 'users' | 'rooms' | 'reports' | 'history';
 
 export const AdminDashboardPage: React.FC = () => {
   const navigate = useNavigate();
@@ -65,6 +65,8 @@ export const AdminDashboardPage: React.FC = () => {
   const [usersList, setUsersList] = useState<UserProfileResponse[]>([]);
   const [userSearch, setUserSearch] = useState('');
   const [auditEvents, setAuditEvents] = useState<PermissionAuditEvent[]>([]);
+  const [publicReports, setPublicReports] = useState<PublicLibraryReport[]>([]);
+  const [resolvingReportId, setResolvingReportId] = useState<string | null>(null);
 
   // Selected Room Participants / Full Access management
   const [selectedRoomCode, setSelectedRoomCode] = useState<string>('');
@@ -74,7 +76,6 @@ export const AdminDashboardPage: React.FC = () => {
     roomCode: string;
     member: RoomMemberItem;
   } | null>(null);
-  const [grantAllowRemoveMembers, setGrantAllowRemoveMembers] = useState(false);
   const [updatingMemberPerm, setUpdatingMemberPerm] = useState<string | null>(null);
 
   const [loading, setLoading] = useState(true);
@@ -91,8 +92,6 @@ export const AdminDashboardPage: React.FC = () => {
   // Google Drive import state
   const [driveUrl, setDriveUrl] = useState('');
   const [importingDrive, setImportingDrive] = useState(false);
-
-  const [promotingUserId, setPromotingUserId] = useState<string | null>(null);
 
   // Delete / End Session dialogs
   const [videoToDelete, setVideoToDelete] = useState<MediaVideoItem | null>(null);
@@ -173,17 +172,19 @@ export const AdminDashboardPage: React.FC = () => {
         setRoomMembers([]);
       }
 
-      const [usersRes, auditRes] = await Promise.allSettled([
+      const [usersRes, auditRes, reportsRes] = await Promise.allSettled([
         teamAllowed ? api.getAdminUsers(userSearch || undefined) : Promise.resolve({ users: [] }),
         teamAllowed
           ? api.getPermissionHistory()
           : nextSelectedRoom
             ? api.getPermissionHistory(nextSelectedRoom)
             : Promise.resolve({ events: [] }),
+        teamAllowed ? api.getPublicLibraryReports() : Promise.resolve({ reports: [] }),
       ]);
 
       setUsersList(usersRes.status === 'fulfilled' ? usersRes.value.users || [] : []);
       setAuditEvents(auditRes.status === 'fulfilled' ? auditRes.value.events || [] : []);
+      setPublicReports(reportsRes.status === 'fulfilled' ? reportsRes.value.reports || [] : []);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Unable to load Workspace Console right now.');
     } finally {
@@ -197,7 +198,7 @@ export const AdminDashboardPage: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    if (!hasTeamAccess && activeTab === 'users') {
+    if (!hasTeamAccess && (activeTab === 'users' || activeTab === 'reports')) {
       setActiveTab('overview');
     }
   }, [activeTab, hasTeamAccess]);
@@ -259,22 +260,6 @@ export const AdminDashboardPage: React.FC = () => {
     }
   };
 
-  const handleAuthorizeExistingUser = async (targetUser: UserProfileResponse) => {
-    setPromotingUserId(targetUser.id);
-    setError('');
-    setSuccessMsg('');
-    try {
-      const res = await api.authorizeAdminUser(targetUser.id);
-      setSuccessMsg(`${res.user.username} is now an Admin.`);
-      showToast({ body: `${res.user.username} authorized as Admin`, uniqueID: 'admin-promote' });
-      await loadAdminData();
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Could not update user role.');
-    } finally {
-      setPromotingUserId(null);
-    }
-  };
-
   const handleConfirmGrantRoomAccess = async () => {
     if (!grantMemberModal) return;
     const { roomCode, member } = grantMemberModal;
@@ -282,23 +267,17 @@ export const AdminDashboardPage: React.FC = () => {
     setError('');
     setSuccessMsg('');
     try {
-      const res = await api.updateRoomMemberPermission(
-        roomCode,
-        member.username,
-        'FULL_ACCESS',
-        grantAllowRemoveMembers
-      );
+      const res = await api.updateRoomMemberRole(roomCode, member.username, 'ROOM_ADMIN');
       setRoomMembers(res.members || []);
-      setSuccessMsg(`Full access has been granted to ${member.username} in room ${roomCode}.`);
-      showToast({ body: `Granted Full Access to ${member.username}`, uniqueID: 'admin-grant-access' });
+      setSuccessMsg(`${member.username} is now Room Admin in room ${roomCode}.`);
+      showToast({ body: `Granted Room Admin to ${member.username}`, uniqueID: 'admin-grant-access' });
       setGrantMemberModal(null);
-      setGrantAllowRemoveMembers(false);
       const auditRes = await api
         .getPermissionHistory(hasTeamAccess ? undefined : roomCode)
         .catch(() => ({ events: [] }));
       setAuditEvents(auditRes.events || []);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Could not grant Full Access.');
+      setError(err instanceof Error ? err.message : 'Could not grant Room Admin.');
     } finally {
       setUpdatingMemberPerm(null);
     }
@@ -309,16 +288,16 @@ export const AdminDashboardPage: React.FC = () => {
     setError('');
     setSuccessMsg('');
     try {
-      const res = await api.updateRoomMemberPermission(roomCode, targetUsername, 'STANDARD', false);
+      const res = await api.updateRoomMemberRole(roomCode, targetUsername, 'ROOM_VIEWER');
       setRoomMembers(res.members || []);
-      setSuccessMsg(`Full access removed from ${targetUsername} in room ${roomCode}.`);
-      showToast({ body: `Revoked Full Access for ${targetUsername}`, uniqueID: 'admin-revoke-access' });
+      setSuccessMsg(`Revoked Room Admin from ${targetUsername} in room ${roomCode}.`);
+      showToast({ body: `Revoked Room Admin for ${targetUsername}`, uniqueID: 'admin-revoke-access' });
       const auditRes = await api
         .getPermissionHistory(hasTeamAccess ? undefined : roomCode)
         .catch(() => ({ events: [] }));
       setAuditEvents(auditRes.events || []);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Could not revoke Full Access.');
+      setError(err instanceof Error ? err.message : 'Could not revoke Room Admin.');
     } finally {
       setUpdatingMemberPerm(null);
     }
@@ -370,9 +349,9 @@ export const AdminDashboardPage: React.FC = () => {
     >
       <div className="space-y-6">
         <PageHeader
-          eyebrow={hasTeamAccess ? 'Team Admin Console' : 'Host Workspace Console'}
-          title="Manage Movbee"
-          description="Manage active watchrooms, participant Full Access permissions, and media imports."
+          eyebrow="Movbee Internal Team"
+          title="Movbee Team Console"
+          description="Protected platform operations: inspect registered accounts, active watchrooms, media catalog, and room permission history."
           actions={
             <div className="flex items-center gap-2">
               <Button variant="primary" size="sm" onClick={() => navigate('/rooms?action=create')}>
@@ -461,6 +440,12 @@ export const AdminDashboardPage: React.FC = () => {
             <Tab value="overview" label="Media & Rooms" />
             <Tab value="rooms" label={`Room Access (${rooms.length})`} />
             {hasTeamAccess && <Tab value="users" label={`Users (${usersList.length})`} />}
+            {hasTeamAccess && (
+              <Tab
+                value="reports"
+                label={`Public Reports (${publicReports.filter((r) => r.status === 'OPEN').length})`}
+              />
+            )}
             <Tab value="history" label="Permission History" />
           </TabList>
         </div>
@@ -475,7 +460,7 @@ export const AdminDashboardPage: React.FC = () => {
                   User Management
                 </h2>
                 <p className="text-xs text-[var(--mb-text-muted)] mt-0.5">
-                  Search registered accounts, check verification status, and authorize Admins.
+                  Search registered accounts, verify email status, and inspect Movbee Team membership.
                 </p>
               </div>
               <form
@@ -510,10 +495,7 @@ export const AdminDashboardPage: React.FC = () => {
             ) : (
               <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
                 {usersList.map((u) => {
-                  const isTargetAdmin = u.role === 'ROLE_ADMIN';
-                  const isSelf = u.username === userProfile?.username;
-                  const canPromote =
-                    !isTargetAdmin && !isSelf && u.active && u.emailVerified !== false;
+                  const isTeam = isTeamMemberUser(u);
 
                   return (
                     <div
@@ -521,16 +503,14 @@ export const AdminDashboardPage: React.FC = () => {
                       className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-elevated)] p-4"
                     >
                       <div className="flex items-center gap-3 min-w-0">
-                        <UserAvatar username={u.username} isHost={isTargetAdmin} size="md" />
+                        <UserAvatar username={u.username} isHost={isTeam} size="md" />
                         <div className="min-w-0">
                           <div className="flex items-center gap-2 flex-wrap">
                             <span className="text-sm font-semibold text-[var(--mb-text-primary)] truncate">
                               {u.fullName || u.username}
                             </span>
                             <span className="text-xs text-[var(--mb-text-muted)]">@{u.username}</span>
-                            <StatusBadge tone={isTargetAdmin ? 'brand' : 'neutral'}>
-                              {isTargetAdmin ? 'Admin' : 'Viewer'}
-                            </StatusBadge>
+                            {isTeam && <StatusBadge tone="info">Movbee Team</StatusBadge>}
                             {u.emailVerified === false ? (
                               <StatusBadge tone="warning">Unverified Email</StatusBadge>
                             ) : (
@@ -542,19 +522,6 @@ export const AdminDashboardPage: React.FC = () => {
                           )}
                         </div>
                       </div>
-
-                      {canPromote && (
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          loading={promotingUserId === u.id}
-                          disabled={promotingUserId === u.id}
-                          onClick={() => handleAuthorizeExistingUser(u)}
-                        >
-                          <UserCheck className="h-3.5 w-3.5 text-[var(--mb-accent-primary)]" aria-hidden="true" />
-                          Authorize as Admin
-                        </Button>
-                      )}
                     </div>
                   );
                 })}
@@ -567,7 +534,7 @@ export const AdminDashboardPage: React.FC = () => {
         {activeTab === 'rooms' && (
           <section className="rounded-xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-6 space-y-5">
             <SectionHeader
-              title={`Room Participants & Full Access (${rooms.length} Active)`}
+              title={`Room Participants & Room Roles (${rooms.length} Active)`}
               subtitle="Choose an active room to inspect participants and grant or revoke Full Access."
               actionLabel="Rooms Hub"
               actionTo="/rooms"
@@ -607,7 +574,7 @@ export const AdminDashboardPage: React.FC = () => {
                           >
                             <p className="text-sm font-semibold text-[var(--mb-text-primary)] truncate">{rm.name}</p>
                             <p className="text-xs font-mono text-[var(--mb-accent-control)]">
-                              {rm.code} • Owner: {rm.creator?.username || 'Admin'}
+                              {rm.code} • Owner: {rm.creator?.username || 'Room Owner'}
                             </p>
                           </button>
                           <div className="flex items-center gap-1.5 shrink-0">
@@ -633,7 +600,7 @@ export const AdminDashboardPage: React.FC = () => {
                   })}
                 </div>
 
-                {/* Selected Room Participants & Full Access Panel */}
+                {/* Selected Room Participants & Room Roles Panel */}
                 <div className="lg:col-span-7 rounded-xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-elevated)] p-5 space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <div>
@@ -641,7 +608,7 @@ export const AdminDashboardPage: React.FC = () => {
                         Members in Room {selectedRoomCode}
                       </h3>
                       <p className="text-xs text-[var(--mb-text-muted)]">
-                        Full Access applies only to this selected room.
+                        Room Admin and Room Viewer roles apply strictly to this selected room.
                       </p>
                     </div>
                     <Button
@@ -665,6 +632,13 @@ export const AdminDashboardPage: React.FC = () => {
                     <div className="space-y-2.5 max-h-80 overflow-y-auto pr-1">
                       {roomMembers.map((member) => {
                         const busy = updatingMemberPerm === member.username;
+                        const roomBadge = formatRoomRoleBadge(member);
+                        const isRoomAdminMember = Boolean(
+                          member.isCreator ||
+                            member.isRoomAdmin ||
+                            member.roomRole === 'ROOM_ADMIN' ||
+                            member.hasFullAccess
+                        );
                         return (
                           <div
                             key={member.username}
@@ -673,7 +647,7 @@ export const AdminDashboardPage: React.FC = () => {
                             <div className="flex items-center gap-3 min-w-0">
                               <UserAvatar
                                 username={member.username}
-                                isHost={member.isCreator || member.accountTypeLabel === 'Admin'}
+                                isHost={isRoomAdminMember}
                                 size="sm"
                               />
                               <div className="min-w-0">
@@ -682,21 +656,18 @@ export const AdminDashboardPage: React.FC = () => {
                                     {member.fullName || member.username}
                                   </span>
                                   <span className="text-xs text-[var(--mb-text-muted)]">@{member.username}</span>
-                                  <StatusBadge tone={member.accountTypeLabel === 'Admin' ? 'brand' : 'neutral'}>
-                                    {member.accountTypeLabel}
-                                  </StatusBadge>
                                 </div>
                                 <div className="flex items-center gap-2 mt-1 flex-wrap">
                                   <StatusBadge
                                     tone={
-                                      member.isCreator
+                                      roomBadge === 'Owner'
                                         ? 'brand'
-                                        : member.hasFullAccess
+                                        : roomBadge === 'Room Admin'
                                         ? 'info'
                                         : 'neutral'
                                     }
                                   >
-                                    {member.permissionLabel}
+                                    {roomBadge}
                                   </StatusBadge>
                                   <span className="text-[11px] text-[var(--mb-text-muted)]">
                                     {member.online ? 'In room now' : 'Joined'}
@@ -707,21 +678,20 @@ export const AdminDashboardPage: React.FC = () => {
 
                             {!member.isCreator && (
                               <div className="flex items-center gap-2 shrink-0">
-                                {!member.hasFullAccess ? (
+                                {!isRoomAdminMember ? (
                                   <Button
                                     variant="primary"
                                     size="sm"
                                     loading={busy}
                                     disabled={busy}
                                     onClick={() => {
-                                      setGrantAllowRemoveMembers(false);
                                       setGrantMemberModal({
                                         roomCode: selectedRoomCode,
                                         member,
                                       });
                                     }}
                                   >
-                                    Grant Full Access
+                                    Make Room Admin
                                   </Button>
                                 ) : (
                                   <Button
@@ -733,7 +703,7 @@ export const AdminDashboardPage: React.FC = () => {
                                       handleRevokeRoomAccess(selectedRoomCode, member.username)
                                     }
                                   >
-                                    Revoke Full Access
+                                    Revoke Room Admin
                                   </Button>
                                 )}
                               </div>
@@ -776,6 +746,98 @@ export const AdminDashboardPage: React.FC = () => {
                     </div>
                     {evt.permissionLevel && (
                       <StatusBadge tone="neutral">{evt.permissionLevel}</StatusBadge>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* Section 4B: Public Drive Library Moderation Reports (Movbee Team) */}
+        {activeTab === 'reports' && hasTeamAccess && (
+          <section className="rounded-xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-6 space-y-4">
+            <div>
+              <h2 className="text-base font-bold text-[var(--mb-text-primary)] flex items-center gap-2">
+                <Flag className="h-5 w-5 text-rose-400" aria-hidden="true" />
+                Public Drive Library Moderation
+              </h2>
+              <p className="text-xs text-[var(--mb-text-muted)] mt-0.5">
+                Review user-submitted reports for public collections and remove flagged collections from Movbee if needed.
+              </p>
+            </div>
+            {publicReports.length === 0 ? (
+              <EmptyState
+                icon={<Flag className="h-6 w-6" aria-hidden="true" />}
+                title="No Moderation Reports"
+                description="All Public Drive Library collections are clear of pending reports."
+              />
+            ) : (
+              <div className="space-y-2.5">
+                {publicReports.map((rep) => (
+                  <div
+                    key={rep.id}
+                    className="rounded-xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-elevated)] p-4 flex flex-wrap items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-sm font-semibold text-[var(--mb-text-primary)]">
+                          {rep.collectionName || 'Public Collection'}
+                        </span>
+                        <StatusBadge tone={rep.status === 'OPEN' ? 'warning' : 'success'}>
+                          {rep.status}
+                        </StatusBadge>
+                      </div>
+                      <p className="text-xs text-[var(--mb-text-secondary)]">
+                        Reason: {rep.reason}
+                        {rep.details ? ` — ${rep.details}` : ''}
+                      </p>
+                      <p className="text-[11px] text-[var(--mb-text-muted)]">
+                        Reported by @{rep.reporterUsername}
+                      </p>
+                    </div>
+                    {rep.status === 'OPEN' && (
+                      <div className="flex items-center gap-2">
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          disabled={resolvingReportId === rep.id}
+                          onClick={async () => {
+                            setResolvingReportId(rep.id);
+                            try {
+                              await api.resolvePublicLibraryReport(rep.id, { status: 'DISMISSED', removeCollection: false });
+                              await loadAdminData();
+                            } catch (err: unknown) {
+                              setError(err instanceof Error ? err.message : 'Unable to dismiss report.');
+                            } finally {
+                              setResolvingReportId(null);
+                            }
+                          }}
+                        >
+                          Dismiss
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="danger"
+                          size="sm"
+                          disabled={resolvingReportId === rep.id}
+                          onClick={async () => {
+                            setResolvingReportId(rep.id);
+                            try {
+                              await api.resolvePublicLibraryReport(rep.id, { status: 'RESOLVED', removeCollection: true });
+                              showToast({ body: 'Collection removed and report resolved.', uniqueID: `rep-res-${rep.id}` });
+                              await loadAdminData();
+                            } catch (err: unknown) {
+                              setError(err instanceof Error ? err.message : 'Unable to remove collection.');
+                            } finally {
+                              setResolvingReportId(null);
+                            }
+                          }}
+                        >
+                          Remove Collection
+                        </Button>
+                      </div>
                     )}
                   </div>
                 ))}
@@ -961,7 +1023,7 @@ export const AdminDashboardPage: React.FC = () => {
         onClose={() => {
           if (!updatingMemberPerm) setGrantMemberModal(null);
         }}
-        title={`Grant Full Access to ${grantMemberModal?.member.username || ''}`}
+        title={`Make ${grantMemberModal?.member.username || ''} Room Admin`}
         subtitle={`Room ${grantMemberModal?.roomCode || ''} — applies only to this room.`}
         maxWidthClass="max-w-md"
         footer={
@@ -982,7 +1044,7 @@ export const AdminDashboardPage: React.FC = () => {
               loading={Boolean(updatingMemberPerm)}
               onClick={handleConfirmGrantRoomAccess}
             >
-              Confirm Grant Full Access
+              Confirm Room Admin
             </Button>
           </>
         }
@@ -995,14 +1057,6 @@ export const AdminDashboardPage: React.FC = () => {
                 <li key={cap}>{cap}</li>
               ))}
             </ul>
-          </div>
-
-          <div className="rounded-xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-muted)]/60 p-3">
-            <CheckboxInput
-              label="Also allow removing participants in this room"
-              value={grantAllowRemoveMembers}
-              onChange={(checked) => setGrantAllowRemoveMembers(checked)}
-            />
           </div>
         </div>
       </Dialog>

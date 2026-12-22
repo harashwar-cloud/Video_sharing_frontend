@@ -6,7 +6,7 @@ import { AppShell } from '../components/layout/AppShell';
 import { VideoCard, WatchTogetherModal } from '../components/media';
 import { AlertBanner, Button, EmptyState, PageHeader, SkeletonBlock } from '../components/ui';
 import { useMediaPlayback, type MediaVideoItem } from '../context/MediaPlaybackContext';
-import { api, getRole, getToken, setAuthData, type RoomSummary } from '../services/api';
+import { api, getToken, setAuthData, type RoomSummary } from '../services/api';
 import type { UserProfileResponse } from '../utils/authValidation.ts';
 import { isPlayableMediaItem } from '../utils/mediaStreamHelpers.ts';
 
@@ -31,8 +31,6 @@ export const RecentlyAddedPage: React.FC = () => {
   const navigate = useNavigate();
   const { playVideo } = useMediaPlayback();
 
-  const [role, setRole] = useState<string>(() => getRole() || '');
-  const isAdmin = role === 'ROLE_ADMIN';
   const [userProfile, setUserProfile] = useState<UserProfileResponse | null>(null);
 
   const [videos, setVideos] = useState<MediaVideoItem[]>([]);
@@ -73,7 +71,6 @@ export const RecentlyAddedPage: React.FC = () => {
       .then((me) => {
         if (cancelled) return;
         setUserProfile(me);
-        setRole(me.role);
         setAuthData(token, me.username, me.role, Boolean(me.isTeamMember));
       })
       .catch(() => {});
@@ -160,11 +157,9 @@ export const RecentlyAddedPage: React.FC = () => {
               >
                 Explore All Media
               </Link>
-              {isAdmin && (
-                <Button variant="brand" size="sm" onClick={() => navigate('/import-source')}>
-                  Upload or Import
-                </Button>
-              )}
+              <Button variant="brand" size="sm" onClick={() => navigate('/import-source')}>
+                Upload or Import
+              </Button>
             </>
           }
         />
@@ -238,12 +233,10 @@ export const RecentlyAddedPage: React.FC = () => {
             description={
               searchQuery.trim()
                 ? 'Try clearing your search filter to view recent media.'
-                : isAdmin
-                ? 'Import or upload videos in Import Source to see them appear chronologically here.'
-                : 'Recent media added by workspace hosts or inside your watch rooms will appear here.'
+                : 'Import or upload videos in Import Source to see them appear chronologically here.'
             }
             action={
-              isAdmin && !searchQuery.trim() ? (
+              !searchQuery.trim() ? (
                 <Button variant="brand" size="sm" onClick={() => navigate('/import-source')}>
                   Open Import Source
                 </Button>
@@ -298,7 +291,7 @@ export const RecentlyAddedPage: React.FC = () => {
         open={watchTogetherOpen}
         onClose={() => setWatchTogetherOpen(false)}
         video={watchTogetherVideo}
-        isAdmin={isAdmin}
+        isAdmin={true}
         rooms={rooms}
       />
     </AppShell>

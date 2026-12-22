@@ -14,7 +14,7 @@ import {
   PageHeader,
   SkeletonBlock,
 } from '../components/ui';
-import { api, getRole, getToken, setAuthData, type RoomSummary } from '../services/api';
+import { api, getToken, setAuthData, type RoomSummary } from '../services/api';
 import {
   classifyRoomJoinError,
   markRoomJustJoined,
@@ -28,17 +28,15 @@ export const RoomsPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const showToast = useToast();
 
-  const [role, setRole] = useState<string>(() => getRole() || '');
-  const isAdmin = role === 'ROLE_ADMIN';
   const [userProfile, setUserProfile] = useState<UserProfileResponse | null>(null);
 
-  const intent = resolveRoomsIntent(searchParams, isAdmin);
+  const intent = resolveRoomsIntent(searchParams, true);
   const isBrowserIntent = intent === 'browser';
 
   const [roomActionTab, setRoomActionTab] = useState<'create' | 'join'>(() => {
-    const startIntent = resolveRoomsIntent(searchParams, getRole() === 'ROLE_ADMIN');
+    const startIntent = resolveRoomsIntent(searchParams, true);
     if (startIntent === 'join') return 'join';
-    return getRole() === 'ROLE_ADMIN' ? 'create' : 'join';
+    return 'create';
   });
 
   const [rooms, setRooms] = useState<RoomSummary[]>([]);
@@ -74,16 +72,16 @@ export const RoomsPage: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    const nextIntent = resolveRoomsIntent(searchParams, isAdmin);
+    const nextIntent = resolveRoomsIntent(searchParams, true);
     if (nextIntent === 'join') {
       setRoomActionTab('join');
-    } else if (nextIntent === 'create' && isAdmin) {
+    } else if (nextIntent === 'create') {
       setRoomActionTab('create');
     } else if (nextIntent === 'browser') {
-      setRoomActionTab(isAdmin ? 'create' : 'join');
+      setRoomActionTab('create');
       setNewRoomName((prev) => prev || 'Shared Browser Session');
     }
-  }, [searchParams, isAdmin]);
+  }, [searchParams]);
 
   useEffect(() => {
     const token = getToken();
@@ -94,7 +92,6 @@ export const RoomsPage: React.FC = () => {
       .then((me) => {
         if (cancelled) return;
         setUserProfile(me);
-        setRole(me.role);
         setAuthData(token, me.username, me.role, Boolean(me.isTeamMember));
       })
       .catch(() => {});
@@ -109,7 +106,7 @@ export const RoomsPage: React.FC = () => {
 
   const handleCreateRoom = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newRoomName.trim() || !isAdmin) return;
+    if (!newRoomName.trim()) return;
     setCreatingRoom(true);
     setError('');
     setSuccessMsg('');
@@ -184,7 +181,7 @@ export const RoomsPage: React.FC = () => {
     }
   };
 
-  const showCreateForm = isAdmin && roomActionTab === 'create';
+  const showCreateForm = roomActionTab === 'create';
 
   return (
     <AppShell activeRoomsCount={rooms.length} userProfile={userProfile}>
@@ -235,9 +232,7 @@ export const RoomsPage: React.FC = () => {
                   Shared Browser Quick Start
                 </p>
                 <p className="mt-1">
-                  {isAdmin
-                    ? 'Create or open a room on the right — it will open directly with Shared Browser controls ready.'
-                    : 'Join an active room with a code on the right or pick one below to open the host Shared Browser view.'}
+                  Create a new room or join an active one on the right — when you create a room, you automatically become Room Admin with full Shared Browser controls.
                 </p>
               </div>
             )}
@@ -245,30 +240,28 @@ export const RoomsPage: React.FC = () => {
 
           {/* Right: Create / Join Room Panel */}
           <div className="lg:col-span-5 rounded-xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-5">
-            {isAdmin && (
-              <div className="mb-4">
-                <TabList
-                  aria-label="Room action mode"
-                  role="tablist"
-                  layout="fill"
-                  hasDivider
-                  value={roomActionTab}
-                  onChange={(next) => {
-                    if (next === 'create' || next === 'join') {
-                      setRoomActionTab(next);
-                      setError('');
-                      const params = new URLSearchParams(searchParams);
-                      params.delete('action');
-                      params.set('tab', next);
-                      setSearchParams(params, { replace: true });
-                    }
-                  }}
-                >
-                  <Tab value="create" label="Create Room" />
-                  <Tab value="join" label="Join by Code" />
-                </TabList>
-              </div>
-            )}
+            <div className="mb-4">
+              <TabList
+                aria-label="Room action mode"
+                role="tablist"
+                layout="fill"
+                hasDivider
+                value={roomActionTab}
+                onChange={(next) => {
+                  if (next === 'create' || next === 'join') {
+                    setRoomActionTab(next);
+                    setError('');
+                    const params = new URLSearchParams(searchParams);
+                    params.delete('action');
+                    params.set('tab', next);
+                    setSearchParams(params, { replace: true });
+                  }
+                }}
+              >
+                <Tab value="create" label="Create Room" />
+                <Tab value="join" label="Join by Code" />
+              </TabList>
+            </div>
 
             {error && (
               <div className="mb-4">
@@ -378,11 +371,7 @@ export const RoomsPage: React.FC = () => {
             <EmptyState
               icon={<Users className="w-5 h-5" aria-hidden="true" />}
               title="No active watch rooms"
-              description={
-                isAdmin
-                  ? 'Use the Create Room panel above to launch a synchronized session.'
-                  : 'No open rooms are running right now. Enter a private room code above or check back soon.'
-              }
+              description="Use the Create Room panel above to launch a synchronized session or join by code."
             />
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -390,10 +379,10 @@ export const RoomsPage: React.FC = () => {
                 <RoomCard
                   key={room.code}
                   room={room}
-                  canManage={
-                    isAdmin &&
-                    (room.creator?.username === userProfile?.username || !room.creator?.username)
-                  }
+                  canManage={Boolean(
+                    room.isCreator ||
+                      (userProfile?.username && room.creator?.username === userProfile.username)
+                  )}
                   onJoin={handleQuickJoinCard}
                   onEndRoom={setRoomToEnd}
                 />

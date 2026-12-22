@@ -76,7 +76,6 @@ export const VerifyEmail: React.FC = () => {
   const [isDeliveryFailed, setIsDeliveryFailed] = useState(Boolean(stateObj.deliveryFailed));
   const [infoMessage, setInfoMessage] = useState(stateObj.infoNotice || '');
   const [verified, setVerified] = useState(false);
-  const [verifiedRole, setVerifiedRole] = useState<string>('ROLE_USER');
   const [verifiedMessage, setVerifiedMessage] = useState<string>('');
 
   useEffect(() => {
@@ -134,7 +133,6 @@ export const VerifyEmail: React.FC = () => {
         otp,
         purpose: 'email_verification',
       });
-      setVerifiedRole(res.role || 'ROLE_USER');
       setVerifiedMessage(res.message || '');
       setVerified(true);
       setOtp('');
@@ -314,9 +312,7 @@ export const VerifyEmail: React.FC = () => {
                   <CheckCircle2 className="w-5 h-5" strokeWidth={1.75} aria-hidden="true" />
                 </div>
                 <h2 className="text-base font-semibold text-[var(--mb-text-primary)]">
-                  {verifiedRole === 'ROLE_ADMIN'
-                    ? 'Admin account verified and ready'
-                    : 'Account verified and ready'}
+                  Account verified and ready
                 </h2>
                 {verifiedMessage && (
                   <p className="text-xs text-[var(--mb-text-secondary)]">{verifiedMessage}</p>

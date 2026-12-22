@@ -726,8 +726,9 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       } else if (errorObj.code === 3) {
         message = 'Playback failed: The video stream appears corrupted or uses an unsupported decoder.';
       } else if (errorObj.code === 4) {
-        message =
-          'Video format or codec is not directly supported in this browser player. Use Retry or switch to Google Drive Preview.';
+        message = previewFallbackUrl
+          ? 'Video format or codec is not directly supported in this browser player. Use Retry or switch to Google Drive Preview.'
+          : 'Video format or codec could not be played directly in this browser. Click Retry Playback or check stream availability.';
       }
     }
     setLocalError(message);

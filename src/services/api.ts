@@ -39,11 +39,17 @@ export interface RoomSummary {
   currentVideo: any | null;
   creator: RoomCreatorSummary | null;
   isPasswordProtected?: boolean;
+  chatLocked?: boolean;
   active: boolean;
   createdAt: string;
+  myRoomRole?: 'ROOM_ADMIN' | 'ROOM_VIEWER' | null;
+  isCreator?: boolean;
   myRoomPermission?: 'OWNER' | 'FULL_ACCESS' | 'STANDARD';
   canControlPlayback?: boolean;
   canManageParticipants?: boolean;
+  canManageSettings?: boolean;
+  canModerateChat?: boolean;
+  myChatMuted?: boolean;
   fullAccessCapabilities?: string[];
   generatedPassword?: string;
 }
@@ -796,6 +802,25 @@ export const api = {
       )}`,
       { method: 'DELETE' }
     ),
+  updateRoomMemberRole: (
+    code: string,
+    targetUsername: string,
+    roomRole: 'ROOM_ADMIN' | 'ROOM_VIEWER'
+  ): Promise<{
+    member: any;
+    members: RoomMemberItem[];
+    statusCounts?: RoomStatusCounts;
+    message: string;
+  }> =>
+    request(
+      `/rooms/${encodeURIComponent(normalizeRoomCode(code))}/members/${encodeURIComponent(
+        targetUsername
+      )}/role`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ roomRole }),
+      }
+    ),
   updateRoomMemberPermission: (
     code: string,
     targetUsername: string,
@@ -813,9 +838,45 @@ export const api = {
       )}/permissions`,
       {
         method: 'POST',
-        body: JSON.stringify({ permissionLevel, canManageParticipants }),
+        body: JSON.stringify({
+          roomRole: permissionLevel === 'FULL_ACCESS' ? 'ROOM_ADMIN' : 'ROOM_VIEWER',
+          permissionLevel,
+          canManageParticipants,
+        }),
       }
     ),
+  updateRoomSettings: (
+    code: string,
+    body: { name?: string; chatLocked?: boolean }
+  ): Promise<RoomSummary> =>
+    request(`/rooms/${encodeURIComponent(normalizeRoomCode(code))}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  deleteRoomChatMessage: (
+    code: string,
+    messageId: string
+  ): Promise<{ deleted: boolean; messageId: string }> =>
+    request(
+      `/rooms/${encodeURIComponent(normalizeRoomCode(code))}/chat/${encodeURIComponent(messageId)}`,
+      { method: 'DELETE' }
+    ),
+  moderateRoomMemberChat: (
+    code: string,
+    targetUsername: string,
+    muted: boolean
+  ): Promise<{ member: any; members: RoomMemberItem[]; message: string }> =>
+    request(
+      `/rooms/${encodeURIComponent(normalizeRoomCode(code))}/members/${encodeURIComponent(
+        targetUsername
+      )}/chat-moderation`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ muted }),
+      }
+    ),
+  getRoomPermissionHistory: (code: string): Promise<{ events: PermissionAuditEvent[] }> =>
+    request(`/rooms/${encodeURIComponent(normalizeRoomCode(code))}/permission-history`),
   getAnalytics: (code: string) =>
     request(`/rooms/${encodeURIComponent(normalizeRoomCode(code))}/analytics`),
   changeVideo: (code: string, videoId: string | number) =>
@@ -1029,5 +1090,177 @@ export const api = {
     a.remove();
     URL.revokeObjectURL(url);
   },
+
+  // Public Google Drive Library (opaque internal IDs only — never exposes Drive URLs)
+  getPublicLibraryCollections: (params?: {
+    search?: string;
+    mineOnly?: boolean;
+    page?: number;
+    pageSize?: number;
+  }): Promise<{
+    collections: PublicLibraryCollection[];
+    total: number;
+    page: number;
+    pageSize: number;
+    hasMore: boolean;
+  }> => {
+    const qs = new URLSearchParams();
+    if (params?.search?.trim()) qs.set('search', params.search.trim());
+    if (params?.mineOnly) qs.set('mineOnly', 'true');
+    if (params?.page) qs.set('page', String(params.page));
+    if (params?.pageSize) qs.set('pageSize', String(params.pageSize));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request(`/public-library/collections${suffix}`);
+  },
+  createPublicLibraryCollection: (body: {
+    folderUrl: string;
+    name?: string;
+  }): Promise<{ collection: PublicLibraryCollection; truncated: boolean }> =>
+    request('/public-library/collections', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  getPublicLibraryCollectionDetails: (
+    collectionId: string,
+    params?: {
+      category?: PublicLibraryCategory | 'all';
+      search?: string;
+      page?: number;
+      pageSize?: number;
+    }
+  ): Promise<{
+    collection: PublicLibraryCollection;
+    items: PublicLibraryItem[];
+    total: number;
+    page: number;
+    pageSize: number;
+    hasMore: boolean;
+  }> => {
+    const qs = new URLSearchParams();
+    if (params?.category) qs.set('category', params.category);
+    if (params?.search?.trim()) qs.set('search', params.search.trim());
+    if (params?.page) qs.set('page', String(params.page));
+    if (params?.pageSize) qs.set('pageSize', String(params.pageSize));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request(`/public-library/collections/${encodeURIComponent(collectionId)}${suffix}`);
+  },
+  syncPublicLibraryCollection: (
+    collectionId: string
+  ): Promise<{ collection: PublicLibraryCollection; synced: boolean; message: string }> =>
+    request(`/public-library/collections/${encodeURIComponent(collectionId)}/sync`, {
+      method: 'POST',
+    }),
+  renamePublicLibraryCollection: (
+    collectionId: string,
+    name: string
+  ): Promise<{ collection: PublicLibraryCollection }> =>
+    request(`/public-library/collections/${encodeURIComponent(collectionId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ name }),
+    }),
+  deletePublicLibraryCollection: (
+    collectionId: string
+  ): Promise<{ deleted: boolean; collectionId: string; removedItems: number; message: string }> =>
+    request(`/public-library/collections/${encodeURIComponent(collectionId)}`, {
+      method: 'DELETE',
+    }),
+  reportPublicLibraryCollection: (
+    collectionId: string,
+    body: { reason: string; details?: string }
+  ): Promise<{ submitted: boolean; report: PublicLibraryReport }> =>
+    request(`/public-library/collections/${encodeURIComponent(collectionId)}/report`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  createPublicLibraryPlaybackSession: (
+    itemId: string
+  ): Promise<PublicLibraryPlaybackResponse> =>
+    request(`/public-library/items/${encodeURIComponent(itemId)}/playback`, {
+      method: 'POST',
+    }),
+  selectRoomPublicLibraryVideo: (code: string, itemId: string) =>
+    request(`/rooms/${encodeURIComponent(normalizeRoomCode(code))}/public-library-video`, {
+      method: 'POST',
+      body: JSON.stringify({ itemId }),
+    }),
+  getPublicLibraryReports: (status?: string): Promise<{ reports: PublicLibraryReport[] }> =>
+    request(`/admin/public-library/reports${status ? `?status=${encodeURIComponent(status)}` : ''}`),
+  resolvePublicLibraryReport: (
+    reportId: string,
+    body: { status: 'RESOLVED' | 'DISMISSED'; removeCollection?: boolean }
+  ): Promise<{ report: PublicLibraryReport; removedCollection: boolean }> =>
+    request(`/admin/public-library/reports/${encodeURIComponent(reportId)}/resolve`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
 };
+
+export type PublicLibraryCategory = 'video' | 'image' | 'document' | 'other';
+
+export interface PublicLibraryCollection {
+  id: string;
+  name: string;
+  ownerDisplayName: string;
+  ownerUsername: string;
+  isOwner: boolean;
+  status: 'PUBLIC' | 'INACCESSIBLE' | 'SYNC_ERROR' | string;
+  statusMessage?: string | null;
+  videoCount: number;
+  imageCount: number;
+  documentCount: number;
+  otherCount: number;
+  otherFilesCount: number;
+  totalItems: number;
+  subfolderCount: number;
+  coverThumbnailUrl?: string | null;
+  lastSyncedAt?: string | null;
+  createdAt?: string | null;
+  updatedAt?: string | null;
+}
+
+export interface PublicLibraryItem {
+  id: string;
+  collectionId: string;
+  name: string;
+  title: string;
+  format: string;
+  extension: string;
+  mimeType: string;
+  category: PublicLibraryCategory;
+  folderPath?: string;
+  size: number;
+  durationSeconds?: number | null;
+  resolution?: string | null;
+  playableInHtml5: boolean;
+  available: boolean;
+  source: 'public_library';
+  mediaCategory: PublicLibraryCategory;
+  isPlayableVideo: boolean;
+  thumbnailUrl?: string | null;
+  streamUrl?: string | null;
+  downloadUrl?: string | null;
+  updatedAt?: string | null;
+}
+
+export interface PublicLibraryPlaybackResponse {
+  item: PublicLibraryItem;
+  streamUrl: string;
+  thumbnailUrl?: string | null;
+  supportsRange: boolean;
+  playableInHtml5: boolean;
+  playbackNote?: string | null;
+}
+
+export interface PublicLibraryReport {
+  id: string;
+  collectionId: string;
+  collectionName: string;
+  reporterUsername: string;
+  reason: string;
+  details: string;
+  status: string;
+  resolvedByUsername?: string | null;
+  createdAt?: string | null;
+  resolvedAt?: string | null;
+}
 

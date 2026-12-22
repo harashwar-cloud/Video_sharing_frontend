@@ -17,9 +17,11 @@ export interface ShareCopyResult {
 }
 
 const SAFE_ROOM_PATH_RE = /^\/room\/[A-Za-z0-9_-]{1,32}$/;
+const SAFE_PUBLIC_COLLECTION_PATH_RE = /^\/public-library\/[A-Za-z0-9_-]{1,64}$/;
 const SAFE_APP_ROUTES = new Set([
   '/dashboard',
   '/import-source',
+  '/public-library',
   '/explore',
   '/recent',
   '/rooms',
@@ -29,19 +31,20 @@ const SAFE_APP_ROUTES = new Set([
 export type RoomsIntent = 'create' | 'join' | 'browser';
 
 /**
- * Resolve requested watchroom hub tab/action intent from query params and user role.
+ * Resolve requested watchroom hub tab/action intent from query params.
+ * Every authenticated user has standard access to create or join rooms.
  */
 export function resolveRoomsIntent(
   searchParams: URLSearchParams,
-  isAdmin: boolean
+  _allowCreate = true
 ): RoomsIntent {
   const tab = (searchParams.get('tab') || '').trim().toLowerCase();
   const action = (searchParams.get('action') || '').trim().toLowerCase();
   const candidate = tab || action;
   if (candidate === 'browser') return 'browser';
   if (candidate === 'join') return 'join';
-  if (candidate === 'create' && isAdmin) return 'create';
-  return isAdmin ? 'create' : 'join';
+  if (candidate === 'create') return 'create';
+  return 'create';
 }
 const justJoinedTimestamps = new Map<string, number>();
 
@@ -105,7 +108,11 @@ export function sanitizeRedirectPath(
       return fallback;
     }
     const pathname = parsed.pathname;
-    if (SAFE_APP_ROUTES.has(pathname) || SAFE_ROOM_PATH_RE.test(pathname)) {
+    if (
+      SAFE_APP_ROUTES.has(pathname) ||
+      SAFE_ROOM_PATH_RE.test(pathname) ||
+      SAFE_PUBLIC_COLLECTION_PATH_RE.test(pathname)
+    ) {
       return pathname;
     }
   } catch {
