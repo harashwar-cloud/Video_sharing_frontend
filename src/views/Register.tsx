@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate, Link, useLocation, useSearchParams } from 'react-router-dom';
-import { ArrowRight, Check, Key, Mail, ShieldCheck, User, Users } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, Key, Lock, Mail, ShieldCheck, User, Users } from 'lucide-react';
 import { SelectableCard } from '@astryxdesign/core/SelectableCard';
 import { SelectableCardGroup } from '@astryxdesign/core/SelectableCardGroup';
 import { api, ApiError, setAuthData } from '../services/api';
@@ -9,9 +9,12 @@ import { sanitizeRedirectPath } from '../utils/roomAccess.ts';
 import { GoogleSignInButton } from '../components/GoogleSignInButton';
 import { AlertBanner, BrandLogo, Button, InputField, ThemeToggleButton } from '../components/ui';
 import {
+  REGISTRATION_LOCKED_MESSAGE,
+  REGISTRATION_LOCKED_TITLE,
   buildVerifyEmailRoute,
   isAdminRole,
   isGoogleLinkChallenge,
+  isRegistrationDisabledError,
   normalizeEmailInput,
   resolveRegistrationErrorRecovery,
   validateRegistrationInput,
@@ -31,9 +34,13 @@ export const Register: React.FC = () => {
   const authRedirectQuery =
     redirectTarget !== '/dashboard' ? `?redirect=${encodeURIComponent(redirectTarget)}` : '';
 
+  const [registrationEnabled, setRegistrationEnabled] = useState(false);
+
   usePageMetadata({
-    title: 'Create Account | Movbee',
-    description: 'Create your Movbee account as a Viewer or Admin Host.',
+    title: registrationEnabled ? 'Create Account | Movbee' : 'Registration Unavailable | Movbee',
+    description: registrationEnabled
+      ? 'Create your Movbee account as a Viewer or Admin Host.'
+      : REGISTRATION_LOCKED_MESSAGE,
   });
 
   const [accountType, setAccountType] = useState<AccountTypeOption>('VIEWER');
@@ -53,7 +60,16 @@ export const Register: React.FC = () => {
   const [googlePromptEmail, setGooglePromptEmail] = useState<string | null>(null);
 
   useEffect(() => {
+    let cancelled = false;
+    void api.getRegistrationStatus(15000).then((status) => {
+      if (!cancelled) {
+        setRegistrationEnabled(status.registrationEnabled);
+      }
+    });
     void api.checkServerHealth(45000);
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
@@ -124,6 +140,10 @@ export const Register: React.FC = () => {
         },
       });
     } catch (err: any) {
+      if (isRegistrationDisabledError(err)) {
+        setRegistrationEnabled(false);
+        return;
+      }
       const recovery = resolveRegistrationErrorRecovery(
         err instanceof ApiError ? err : { message: err?.message },
         normalizeEmailInput(email)
@@ -186,6 +206,10 @@ export const Register: React.FC = () => {
       }
       finishGoogleAuth(res);
     } catch (err: any) {
+      if (isRegistrationDisabledError(err)) {
+        setRegistrationEnabled(false);
+        return;
+      }
       if (err instanceof ApiError && err.requiresVerification) {
         setPendingVerifyEmail(err.email || normalizeEmailInput(email));
         setVerifyCooldown(err.retryAfter || 0);
@@ -234,7 +258,61 @@ export const Register: React.FC = () => {
         </div>
       </header>
 
-      <main className="flex-1 flex items-center justify-center px-4 py-10">
+      <main id="main-content" className="flex-1 flex items-center justify-center px-4 py-10">
+        {!registrationEnabled ? (
+          <div className="w-full max-w-[460px] space-y-6">
+            <section
+              aria-labelledby="registration-locked-heading"
+              className="rounded-xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-6 sm:p-8 text-center space-y-5"
+            >
+              <div className="w-12 h-12 rounded-xl bg-[var(--mb-status-warning-bg)] border border-[var(--mb-status-warning-border)] text-[var(--mb-status-warning)] flex items-center justify-center mx-auto">
+                <Lock className="w-5 h-5" strokeWidth={1.75} aria-hidden="true" />
+              </div>
+
+              <div className="space-y-2">
+                <h1
+                  id="registration-locked-heading"
+                  className="text-xl sm:text-2xl font-semibold tracking-tight text-[var(--mb-text-primary)]"
+                >
+                  {REGISTRATION_LOCKED_TITLE}
+                </h1>
+                <p className="text-sm text-[var(--mb-text-secondary)] leading-relaxed">
+                  {REGISTRATION_LOCKED_MESSAGE}
+                </p>
+              </div>
+
+              <div
+                role="status"
+                aria-live="polite"
+                className="rounded-lg border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-elevated)] px-4 py-3 text-xs text-[var(--mb-text-muted)] leading-relaxed"
+              >
+                Existing Viewer and Admin accounts remain active and can continue signing in normally.
+              </div>
+
+              <div className="pt-1">
+                <Button
+                  variant="brand"
+                  size="lg"
+                  fullWidth
+                  onClick={() => navigate(`/login${authRedirectQuery}`)}
+                >
+                  <ArrowLeft className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
+                  Return to Sign In
+                </Button>
+              </div>
+            </section>
+
+            <div className="flex flex-wrap items-center justify-center gap-4 text-xs text-[var(--mb-text-muted)]">
+              <Link to="/" className="hover:text-[var(--mb-text-primary)] transition-colors">
+                Back to Home
+              </Link>
+              <span aria-hidden="true">·</span>
+              <Link to="/contact" className="hover:text-[var(--mb-text-primary)] transition-colors">
+                Contact Support
+              </Link>
+            </div>
+          </div>
+        ) : (
         <div className="w-full max-w-[480px] space-y-6">
           <div className="space-y-1.5">
             <h1 className="text-2xl font-semibold tracking-tight text-[var(--mb-text-primary)]">
@@ -492,6 +570,7 @@ export const Register: React.FC = () => {
             </Link>
           </p>
         </div>
+        )}
       </main>
     </div>
   );

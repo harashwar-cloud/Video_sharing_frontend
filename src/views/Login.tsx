@@ -42,6 +42,7 @@ export const Login: React.FC = () => {
   const [infoNotice, setInfoNotice] = useState(locationState?.notice || '');
   const [pendingVerifyEmail, setPendingVerifyEmail] = useState<string | null>(null);
   const [showRecoveryHelp, setShowRecoveryHelp] = useState(false);
+  const [registrationEnabled, setRegistrationEnabled] = useState(false);
 
   useEffect(() => {
     if (locationState?.prefillIdentifier) {
@@ -53,7 +54,16 @@ export const Login: React.FC = () => {
   }, [locationState?.prefillIdentifier, locationState?.notice]);
 
   useEffect(() => {
+    let cancelled = false;
+    void api.getRegistrationStatus(15000).then((status) => {
+      if (!cancelled) {
+        setRegistrationEnabled(status.registrationEnabled);
+      }
+    });
     void api.checkServerHealth(45000);
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
@@ -170,7 +180,7 @@ export const Login: React.FC = () => {
             to={`/register${authRedirectQuery}`}
             className="text-xs font-medium text-[var(--mb-text-secondary)] hover:text-[var(--mb-text-primary)] transition-colors"
           >
-            Create Account
+            {registrationEnabled ? 'Create Account' : 'Registration status'}
           </Link>
         </div>
       </header>
@@ -347,13 +357,27 @@ export const Login: React.FC = () => {
           </div>
 
           <p className="text-center text-xs text-[var(--mb-text-muted)]">
-            Don&apos;t have an account?{' '}
-            <Link
-              to={`/register${authRedirectQuery}`}
-              className="text-[var(--mb-accent-control)] hover:underline font-medium"
-            >
-              Create account
-            </Link>
+            {registrationEnabled ? (
+              <>
+                Don&apos;t have an account?{' '}
+                <Link
+                  to={`/register${authRedirectQuery}`}
+                  className="text-[var(--mb-accent-control)] hover:underline font-medium"
+                >
+                  Create account
+                </Link>
+              </>
+            ) : (
+              <>
+                New account registration is temporarily unavailable.{' '}
+                <Link
+                  to={`/register${authRedirectQuery}`}
+                  className="text-[var(--mb-accent-control)] hover:underline font-medium"
+                >
+                  Details
+                </Link>
+              </>
+            )}
           </p>
         </div>
       </main>

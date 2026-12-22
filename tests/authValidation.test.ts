@@ -2,11 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  REGISTRATION_LOCKED_MESSAGE,
+  REGISTRATION_LOCKED_TITLE,
   buildGoogleOriginDiagnosticHint,
   buildVerifyEmailRoute,
   hasValidAdminLoginRole,
   isAdminRole,
   isGoogleLinkChallenge,
+  isRegistrationDisabledError,
   isValidGoogleClientIdFormat,
   normalizeEmailInput,
   resolveRegistrationErrorRecovery,
@@ -241,5 +244,31 @@ test('resolveRegistrationErrorRecovery routes existing verified, unverified, and
       message: 'Username is already taken!',
     }
   );
+});
+
+test('temporary registration lock copy and error classification work cleanly', () => {
+  assert.equal(REGISTRATION_LOCKED_TITLE, 'Account Registration Temporarily Unavailable');
+  assert.equal(
+    REGISTRATION_LOCKED_MESSAGE,
+    "We're preparing our account verification system. New account registration will be available soon."
+  );
+
+  assert.equal(isRegistrationDisabledError({ status: 503, code: 'REGISTRATION_DISABLED' }), true);
+  assert.equal(
+    isRegistrationDisabledError({
+      status: 503,
+      message: 'New account registration is temporarily unavailable. Please try again later.',
+    }),
+    true
+  );
+  assert.equal(
+    isRegistrationDisabledError({
+      status: 503,
+      code: 'OTP_DELIVERY_FAILED',
+      message: 'Verification email service timed out.',
+    }),
+    false
+  );
+  assert.equal(isRegistrationDisabledError(null), false);
 });
 

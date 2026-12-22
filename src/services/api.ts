@@ -396,19 +396,33 @@ const request = async (endpoint: string, options: RequestInit = {}) => {
   return response.text();
 };
 
+export interface RegistrationStatusResponse {
+  registrationEnabled: boolean;
+  message?: string | null;
+  reachable?: boolean;
+}
+
 export const api = {
   checkServerHealth: async (
     timeoutMs = 35000
-  ): Promise<{ ok: boolean; status: number; message?: string }> => {
+  ): Promise<{ ok: boolean; status: number; message?: string; registrationEnabled?: boolean }> => {
     try {
       const res = await fetchWithTimeout(
         `${API_ORIGIN}/health`,
         { method: 'GET', credentials: 'include' },
         timeoutMs
       );
+      let registrationEnabled: boolean | undefined;
+      if (res.ok) {
+        const body = await res.json().catch(() => null);
+        if (typeof body?.registrationEnabled === 'boolean') {
+          registrationEnabled = body.registrationEnabled;
+        }
+      }
       return {
         ok: res.ok,
         status: res.status,
+        registrationEnabled,
         message: res.ok ? 'Movbee server is online.' : `Server responded with HTTP ${res.status}.`,
       };
     } catch (err) {
@@ -417,6 +431,26 @@ export const api = {
         status: 0,
         message: classifyNetworkFailure(err, false),
       };
+    }
+  },
+  getRegistrationStatus: async (timeoutMs = 15000): Promise<RegistrationStatusResponse> => {
+    try {
+      const res = await fetchWithTimeout(
+        `${API_BASE_URL}/auth/registration-status`,
+        { method: 'GET', credentials: 'include' },
+        timeoutMs
+      );
+      if (res.ok) {
+        const body = await res.json().catch(() => null);
+        return {
+          registrationEnabled: body?.registrationEnabled === true,
+          message: typeof body?.message === 'string' ? body.message : null,
+          reachable: true,
+        };
+      }
+      return { registrationEnabled: false, message: null, reachable: true };
+    } catch {
+      return { registrationEnabled: false, message: null, reachable: false };
     }
   },
   fetchAuthorizedBlobUrl: async (endpointPath: string): Promise<string> => {

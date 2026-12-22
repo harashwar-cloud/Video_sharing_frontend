@@ -375,3 +375,82 @@ test('Failed change-email synchronizes email, maskedEmail, pendingToken, and inp
   assert.equal(storedValues.includes('pending-tok-updated-2'), false);
   assert.equal(storedValues.includes('pending-tok-initial-1'), false);
 });
+
+test('api.getRegistrationStatus defaults safely to false and detects backend lock 503 responses', async () => {
+  setupBrowserGlobals();
+  const { api, ApiError } = await import('../src/services/api.ts');
+
+  let scenario: 'locked' | 'enabled' | 'offline' | 'register_503' = 'locked';
+  Object.defineProperty(globalThis, 'fetch', {
+    value: async (url: string) => {
+      if (scenario === 'offline') {
+        throw new Error('Failed to fetch');
+      }
+      if (url === '/api/auth/registration-status') {
+        return new Response(
+          JSON.stringify({
+            registrationEnabled: scenario === 'enabled',
+            message:
+              scenario === 'enabled'
+                ? null
+                : 'New account registration is temporarily unavailable. Please try again later.',
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (url === '/health') {
+        return new Response(
+          JSON.stringify({
+            status: 'ok',
+            registrationEnabled: scenario === 'enabled',
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          success: false,
+          code: 'REGISTRATION_DISABLED',
+          registrationEnabled: false,
+          detail: 'New account registration is temporarily unavailable. Please try again later.',
+          message: 'New account registration is temporarily unavailable. Please try again later.',
+        }),
+        { status: 503, headers: { 'content-type': 'application/json' } }
+      );
+    },
+    configurable: true,
+  });
+
+  const lockedStatus = await api.getRegistrationStatus();
+  assert.equal(lockedStatus.registrationEnabled, false);
+  assert.equal(lockedStatus.reachable, true);
+  assert.equal((await api.checkServerHealth()).registrationEnabled, false);
+
+  scenario = 'enabled';
+  const enabledStatus = await api.getRegistrationStatus();
+  assert.equal(enabledStatus.registrationEnabled, true);
+  assert.equal((await api.checkServerHealth()).registrationEnabled, true);
+
+  scenario = 'offline';
+  const offlineStatus = await api.getRegistrationStatus();
+  assert.equal(offlineStatus.registrationEnabled, false);
+  assert.equal(offlineStatus.reachable, false);
+
+  scenario = 'register_503';
+  let caught: unknown = null;
+  try {
+    await api.register({
+      fullName: 'Test User',
+      username: 'test_user',
+      email: 'test@example.com',
+      password: 'Password!123',
+      confirmPassword: 'Password!123',
+      accountType: 'VIEWER',
+    });
+  } catch (err) {
+    caught = err;
+  }
+  assert.equal(caught instanceof ApiError, true);
+  assert.equal((caught as InstanceType<typeof ApiError>).status, 503);
+  assert.equal((caught as InstanceType<typeof ApiError>).code, 'REGISTRATION_DISABLED');
+});

@@ -287,6 +287,18 @@ export function buildGoogleOriginDiagnosticHint(origin: string): string {
   return `Ensure ${safeOrigin} is listed under Authorized JavaScript origins in Google Cloud Console for this OAuth 2.0 Web Client.`;
 }
 
+export const REGISTRATION_LOCKED_TITLE = 'Account Registration Temporarily Unavailable';
+export const REGISTRATION_LOCKED_MESSAGE =
+  "We're preparing our account verification system. New account registration will be available soon.";
+
+export function isRegistrationDisabledError(
+  err: { status?: number; code?: string; message?: string } | null | undefined
+): boolean {
+  if (!err) return false;
+  if (err.code === 'REGISTRATION_DISABLED') return true;
+  return err.status === 503 && /registration/i.test(err.message || '');
+}
+
 export type AuthFailureRecovery =
   | { kind: 'redirect_login'; email: string; message: string }
   | { kind: 'verify_email'; email: string; message: string; retryAfter?: number }
