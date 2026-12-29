@@ -1,6 +1,6 @@
 export const NETMIRROR_EXTERNAL_URL = 'https://netmirror.mov/';
 export const DEFAULT_DESKTOP_DOWNLOAD_URL =
-  'https://github.com/harashwar-cloud/Video_sharing_frontend/releases/latest/download/Movbee-Desktop-Setup.exe';
+  'https://github.com/movbeeofficial/movbee/releases/latest/download/Movbee-Desktop-Setup.exe';
 export const DESKTOP_PROTOCOL_SCHEME = 'movbee:';
 const PENDING_ROOM_GRANT_PREFIX = 'movbee_desktop_room_grant_';
 

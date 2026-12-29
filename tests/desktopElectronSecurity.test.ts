@@ -145,7 +145,10 @@ test('Electron shell and NetMirrorEmbedView preserve security posture and inline
   assert.ok(componentSrc.includes('Open in new tab'));
   assert.ok(componentSrc.includes('Download Movbee Desktop'));
   assert.ok(componentSrc.includes('netmirror-download-desktop-app'));
-  assert.ok(DEFAULT_DESKTOP_DOWNLOAD_URL.endsWith('/Movbee-Desktop-Setup.exe'));
+  assert.equal(
+    DEFAULT_DESKTOP_DOWNLOAD_URL,
+    'https://github.com/movbeeofficial/movbee/releases/latest/download/Movbee-Desktop-Setup.exe'
+  );
   assert.equal(componentSrc.includes('npm run electron:dev'), false, 'End-user UI must not show developer CLI commands');
   assert.ok(mainSrc.includes('https://video-sharing-backend-11ra.onrender.com'));
   assert.ok(fs.existsSync(path.join(root, 'public/icon.png')));
