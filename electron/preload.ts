@@ -20,6 +20,7 @@ export interface DesktopNetMirrorState {
   errorCode?: number;
   errorDescription?: string;
   lastPopupUrl?: string;
+  popupCount?: number;
 }
 
 export interface DesktopMediaStatus {
@@ -72,6 +73,7 @@ const CHANNELS = {
   SELECT_EXTENSION_FOLDER: 'netmirror:select-extension-folder',
   TOGGLE_FULLSCREEN: 'netmirror:toggle-fullscreen',
   GET_STATE: 'netmirror:get-state',
+  CLEAR_POPUP_ADS: 'netmirror:clear-popup-ads',
   OPEN_EXTERNAL: 'netmirror:open-external',
   STATE_CHANGED: 'netmirror:state-changed',
   CONSUME_DEEP_LINK: 'desktop:consume-deep-link',
@@ -106,6 +108,8 @@ contextBridge.exposeInMainWorld('movbeeDesktop', {
       ipcRenderer.invoke(CHANNELS.SELECT_EXTENSION_FOLDER),
     getState: (): Promise<DesktopNetMirrorState | null> =>
       ipcRenderer.invoke(CHANNELS.GET_STATE),
+    clearPopupAds: (): Promise<number> =>
+      ipcRenderer.invoke(CHANNELS.CLEAR_POPUP_ADS),
     toggleFullscreen: (): Promise<boolean> =>
       ipcRenderer.invoke(CHANNELS.TOGGLE_FULLSCREEN),
     openExternal: (url?: string): Promise<boolean> =>

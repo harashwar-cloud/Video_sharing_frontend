@@ -3,6 +3,14 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { RefreshCw, Search, Settings, Sparkles } from 'lucide-react';
 import { isMovbeeDesktopApp, resolveInitialServerSelection } from '../../lib/desktopBridge';
 import { useAppSettings } from '../../context/SettingsContext';
+import { api, getToken } from '../../services/api';
+import {
+  buildTmdbImageUrl,
+  formatRatingScore,
+  type OnlineMoviesConfig,
+  type TmdbHomeFeed,
+  type TmdbMediaCard,
+} from '../../utils/onlineMoviesHelpers';
 import {
   vidsrcProvider,
   type VidSrcLatestEpisodeItem,
@@ -22,7 +30,10 @@ export const VidSrcHomePage: React.FC = () => {
   const [movies, setMovies] = useState<VidSrcLatestMovieItem[]>([]);
   const [tvShows, setTvShows] = useState<VidSrcLatestTvItem[]>([]);
   const [episodes, setEpisodes] = useState<VidSrcLatestEpisodeItem[]>([]);
+  const [tmdbConfig, setTmdbConfig] = useState<OnlineMoviesConfig | null>(null);
+  const [tmdbFeed, setTmdbFeed] = useState<TmdbHomeFeed | null>(null);
   const isDesktop = isMovbeeDesktopApp();
+  const hasAuthToken = Boolean(getToken());
   const [activeServer, setActiveServer] = useState<'server1' | 'server2'>(() =>
     isDesktop ? 'server2' : resolveInitialServerSelection(location.search)
   );
@@ -45,19 +56,58 @@ export const VidSrcHomePage: React.FC = () => {
     setLoading(true);
     setError(null);
 
-    Promise.all([
+    const vidsrcTask = Promise.allSettled([
       vidsrcProvider.getLatestMovies(1),
       vidsrcProvider.getLatestTvShows(1),
       vidsrcProvider.getLatestEpisodes(1),
-    ])
-      .then(([moviesRes, tvRes, episodesRes]) => {
+    ]);
+    const tmdbTask = hasAuthToken
+      ? Promise.allSettled([api.getOnlineMoviesConfig(), api.getOnlineMoviesHome()])
+      : Promise.resolve(null);
+
+    Promise.all([vidsrcTask, tmdbTask])
+      .then(([vidsrcSettled, tmdbSettled]) => {
         if (cancelled) return;
-        setMovies(Array.isArray(moviesRes?.result) ? moviesRes.result : []);
-        setTvShows(Array.isArray(tvRes?.result) ? tvRes.result : []);
-        setEpisodes(Array.isArray(episodesRes?.result) ? episodesRes.result : []);
-      })
-      .catch(() => {
-        if (!cancelled) {
+        const [moviesRes, tvRes, episodesRes] = vidsrcSettled;
+        const nextMovies =
+          moviesRes.status === 'fulfilled' && Array.isArray(moviesRes.value?.result)
+            ? moviesRes.value.result
+            : [];
+        const nextTv =
+          tvRes.status === 'fulfilled' && Array.isArray(tvRes.value?.result)
+            ? tvRes.value.result
+            : [];
+        const nextEpisodes =
+          episodesRes.status === 'fulfilled' && Array.isArray(episodesRes.value?.result)
+            ? episodesRes.value.result
+            : [];
+        setMovies(nextMovies);
+        setTvShows(nextTv);
+        setEpisodes(nextEpisodes);
+
+        let tmdbLoaded = false;
+        if (tmdbSettled) {
+          const [cfgRes, feedRes] = tmdbSettled;
+          if (cfgRes.status === 'fulfilled') {
+            setTmdbConfig(cfgRes.value);
+          }
+          if (feedRes.status === 'fulfilled' && feedRes.value) {
+            setTmdbFeed(feedRes.value);
+            const secs = feedRes.value.sections;
+            tmdbLoaded = Boolean(
+              secs &&
+                ((Array.isArray(secs.trending) && secs.trending.length > 0) ||
+                  (Array.isArray(secs.popularMovies) && secs.popularMovies.length > 0) ||
+                  (Array.isArray(secs.popularTv) && secs.popularTv.length > 0))
+            );
+          }
+        }
+
+        const vidsrcFailedAll =
+          moviesRes.status === 'rejected' &&
+          tvRes.status === 'rejected' &&
+          episodesRes.status === 'rejected';
+        if (vidsrcFailedAll && !tmdbLoaded) {
           setError(t.home.feedError);
         }
       })
@@ -68,7 +118,7 @@ export const VidSrcHomePage: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [isDesktop, refreshTick, t.home.feedError]);
+  }, [isDesktop, hasAuthToken, refreshTick, t.home.feedError]);
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
@@ -211,6 +261,75 @@ export const VidSrcHomePage: React.FC = () => {
           </div>
         ) : (
           <div className="space-y-8">
+            {/* Environment-Configured TMDB Catalog Rails (served securely via backend proxy) */}
+            {tmdbFeed &&
+              (
+                [
+                  {
+                    key: 'tmdb-trending',
+                    title: 'Trending Now (TMDB)',
+                    items: Array.isArray(tmdbFeed.sections?.trending) ? tmdbFeed.sections.trending : [],
+                  },
+                  {
+                    key: 'tmdb-popular-movies',
+                    title: 'Popular Movies (TMDB)',
+                    items: Array.isArray(tmdbFeed.sections?.popularMovies)
+                      ? tmdbFeed.sections.popularMovies
+                      : [],
+                  },
+                  {
+                    key: 'tmdb-top-rated',
+                    title: 'Top Rated Movies (TMDB)',
+                    items: Array.isArray(tmdbFeed.sections?.topRatedMovies)
+                      ? tmdbFeed.sections.topRatedMovies
+                      : [],
+                  },
+                  {
+                    key: 'tmdb-popular-tv',
+                    title: 'Popular TV Series (TMDB)',
+                    items: Array.isArray(tmdbFeed.sections?.popularTv)
+                      ? tmdbFeed.sections.popularTv
+                      : [],
+                  },
+                ] as const
+              ).map((rail) =>
+                rail.items.length > 0 ? (
+                  <section key={rail.key} className="space-y-3" aria-label={rail.title}>
+                    <h2 className="text-base sm:text-lg font-bold text-[var(--mb-text-primary)]">
+                      {rail.title}
+                    </h2>
+                    <div className="flex gap-3.5 overflow-x-auto pb-2 snap-x">
+                      {rail.items.slice(0, 16).map((item: TmdbMediaCard) => {
+                        const tmdbImg = buildTmdbImageUrl(
+                          item.posterPath,
+                          'w342',
+                          tmdbConfig?.imageBaseUrl
+                        );
+                        const ratingScore = formatRatingScore(item.voteAverage);
+                        const numericRating = ratingScore ? Number(ratingScore) : null;
+                        return (
+                          <VidSrcPosterCard
+                            key={`${rail.key}-${item.mediaType}-${item.tmdbId}`}
+                            id={String(item.tmdbId)}
+                            mediaType={item.mediaType}
+                            title={item.title}
+                            poster={tmdbImg}
+                            rating={numericRating}
+                            year={item.releaseYear ? Number(item.releaseYear) : null}
+                            enrichOnVisible={false}
+                            to={
+                              item.mediaType === 'tv'
+                                ? `/tv/${encodeURIComponent(String(item.tmdbId))}`
+                                : `/movie/${encodeURIComponent(String(item.tmdbId))}`
+                            }
+                          />
+                        );
+                      })}
+                    </div>
+                  </section>
+                ) : null
+              )}
+
             {/* Rail 1: Latest Movies */}
             <section className="space-y-3" aria-label={t.home.latestMovies}>
               <h2 className="text-base sm:text-lg font-bold text-[var(--mb-text-primary)]">
@@ -298,6 +417,11 @@ export const VidSrcHomePage: React.FC = () => {
                 </div>
               )}
             </section>
+            {tmdbFeed && (
+              <p className="text-[11px] text-[var(--mb-text-muted)] pt-2 border-t border-[var(--mb-border-subtle)]">
+                {tmdbFeed.attribution || 'This product uses the TMDB API but is not endorsed or certified by TMDB.'}
+              </p>
+            )}
           </div>
         )}
         </>

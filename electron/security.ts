@@ -1,8 +1,39 @@
 import path from 'node:path';
 
-export const NETMIRROR_ENTRY_URL = 'https://netmirror.mov/';
-export const NETMIRROR_FALLBACK_OPEN_URL = 'https://netmirror.mov/';
-export const NETMIRROR_ALLOWED_BASE_DOMAINS: readonly string[] = ['netmirror.mov', 'netmirror.fast'];
+export const NETMIRROR_ENTRY_URL = 'https://netmirror.show/';
+export const NETMIRROR_FALLBACK_OPEN_URL = 'https://netmirror.show/';
+export const NETMIRROR_ALLOWED_BASE_DOMAINS: readonly string[] = [
+  'netmirror.show',
+  'netmirror.mov',
+  'netmirror.fast',
+  'netmirror.film',
+  'netmirror.cc',
+  'netmirror.gg',
+  'netmirror.to',
+  'netmirror.live',
+];
+
+const ROTATED_NETMIRROR_HOST_RE = /^([a-z0-9-]+\.)*netmirror\.[a-z0-9-]{2,16}$/;
+
+/**
+ * Validate whether an HTTPS URL matches a rotated official NetMirror mirror domain
+ * during server-initiated redirects from the entry URL (never matches evil suffix/prefix lookalikes).
+ */
+export function isDynamicRotatedNetMirrorUrl(rawUrl: string): boolean {
+  if (!rawUrl || rawUrl.length > 2048) {
+    return false;
+  }
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password) {
+      return false;
+    }
+    const normalizedHost = parsed.hostname.trim().toLowerCase().replace(/\.+$/, '');
+    return ROTATED_NETMIRROR_HOST_RE.test(normalizedHost);
+  } catch {
+    return false;
+  }
+}
 
 export interface ViewportBounds {
   x: number;

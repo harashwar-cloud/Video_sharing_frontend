@@ -211,4 +211,66 @@ test('Online Movies frontend files contain zero screen capture, zero leaked secr
     uiSrc,
     /key=\{`\$\{onlineMovieSync\.mediaType\}-\$\{onlineMovieSync\.tmdbId\}-\$\{onlineMovieSync\.seasonNumber \?\? 0\}-\$\{onlineMovieSync\.episodeNumber \?\? 0\}-\$\{onlineMovieSync\.providerId\}-\$\{onlineMovieSync\.revision\}`\}/
   );
+
+  // Website Online Movies stability & layout guards (without altering Desktop/APK path)
+  assert.match(uiSrc, /if\s*\(isDesktop\)/);
+  assert.match(uiSrc, /overflow-x-clip min-w-0/);
+  assert.match(uiSrc, /overflow-x-auto overflow-y-hidden/);
+  assert.match(uiSrc, /Array\.isArray\(homeFeed\?\.sections\?\.trending\)/);
+  assert.match(uiSrc, /Array\.isArray\(gridData\.results\)/);
+  assert.match(uiSrc, /Number\(gridData\.totalResults \?\? gridData\.results\.length \?\? 0\)\.toLocaleString\(\)/);
+
+  const boundarySrc = fs.readFileSync(
+    path.resolve(baseDir, 'src/components/room/RoomWorkspaceErrorBoundary.tsx'),
+    'utf8'
+  );
+  assert.equal(/\sstyle=\{\{/.test(boundarySrc), false, 'RoomWorkspaceErrorBoundary.tsx must follow AGENTS.md zero inline style rule');
+  assert.equal(forbiddenCapture.test(boundarySrc), false);
+  assert.equal(forbiddenSecrets.test(boundarySrc), false);
+  assert.match(boundarySrc, /getDerivedStateFromError/);
+  assert.match(boundarySrc, /componentDidCatch/);
+  assert.match(boundarySrc, /room-workspace-error-fallback/);
+  assert.match(boundarySrc, /ChunkLoadError/);
+
+  const roomSrc = fs.readFileSync(path.resolve(baseDir, 'src/views/Room.tsx'), 'utf8');
+  assert.match(roomSrc, /<RoomWorkspaceErrorBoundary/);
+  assert.match(roomSrc, /Room Session Ended/);
+  assert.match(roomSrc, /await api\.getRoomDetails\(roomCode\)/);
+  assert.match(roomSrc, /lg:flex-row lg:overflow-hidden/);
+  assert.equal(
+    /workspaceMode\s*!==\s*'video'[\s\S]{0,1600}\)\s*:\s*null\s*\}/.test(roomSrc),
+    false,
+    'Room.tsx must not render silent null when Online Movies / non-video workspace is inactive or ended'
+  );
+
+  const vidSrcSrc = fs.readFileSync(
+    path.resolve(baseDir, 'src/components/vidsrc/VidSrcPlayer.tsx'),
+    'utf8'
+  );
+  assert.match(vidSrcSrc, /loading="eager"/);
+
+  // Verify Website-to-App room sync jumps apps cleanly to Server 1 active Movie/TV playback
+  assert.match(roomSrc, /if \(msg\.action === 'MOVIE_LOAD' \|\| msg\.action === 'MOVIE_PLAY'\)/);
+  assert.match(uiSrc, /selectedServer === 'server1' && onlineMovieSync\?\.tmdbId/);
+  assert.match(uiSrc, /renderActiveMoviePlayerSection\(true\)/);
+
+  // Verify standalone Online Movies pages use backend TMDB env endpoints without leaking client secrets
+  const standaloneFiles = [
+    'src/views/vidsrc/VidSrcHomePage.tsx',
+    'src/views/vidsrc/VidSrcMovieDetailPage.tsx',
+    'src/views/vidsrc/VidSrcTvDetailPage.tsx',
+    'src/views/vidsrc/VidSrcSearchPage.tsx',
+    'src/views/vidsrc/VidSrcWatchPage.tsx',
+    'src/config/constants.ts',
+  ];
+  for (const rel of standaloneFiles) {
+    const src = fs.readFileSync(path.resolve(baseDir, rel), 'utf8');
+    assert.equal(forbiddenCapture.test(src), false, `${rel} must not invoke screen capture APIs`);
+    assert.equal(forbiddenSecrets.test(src), false, `${rel} must not expose private TMDB/NexStream secrets`);
+    assert.equal(/\sstyle=\{\{/.test(src), false, `${rel} must follow AGENTS.md zero inline style rule`);
+  }
+  const homeSrc = fs.readFileSync(path.resolve(baseDir, 'src/views/vidsrc/VidSrcHomePage.tsx'), 'utf8');
+  assert.match(homeSrc, /getOnlineMoviesHome/);
+  const constantsSrc = fs.readFileSync(path.resolve(baseDir, 'src/config/constants.ts'), 'utf8');
+  assert.match(constantsSrc, /VITE_NETMIRROR_API_BASE/);
 });

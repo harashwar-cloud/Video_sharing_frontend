@@ -23,6 +23,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Smartphone,
+  Trash2,
 } from 'lucide-react';
 import { Button, StatusBadge } from '../ui';
 import { api, getToken, type RoomSummary } from '../../services/api';
@@ -119,6 +120,7 @@ const INITIAL_DESKTOP_STATE: DesktopNetMirrorState = {
   canGoForward: false,
   isHtmlFullscreen: false,
   isWindowFullscreen: false,
+  popupCount: 0,
 };
 
 function hasActiveDomOverlay(): boolean {
@@ -193,6 +195,7 @@ export const NetMirrorEmbedView: React.FC<NetMirrorEmbedViewProps> = ({
   const [isLaunchingDesktop, setIsLaunchingDesktop] = useState<boolean>(false);
   const [isCheckingDesktopApp, setIsCheckingDesktopApp] = useState<boolean>(false);
   const [isPushingRoomPage, setIsPushingRoomPage] = useState<boolean>(false);
+  const [isClearingPopups, setIsClearingPopups] = useState<boolean>(false);
   const [launchError, setLaunchError] = useState<string | null>(null);
   const [pendingDeepLink, setPendingDeepLink] = useState<string | null>(null);
   const [desktopNotDetected, setDesktopNotDetected] = useState<boolean>(false);
@@ -433,8 +436,9 @@ export const NetMirrorEmbedView: React.FC<NetMirrorEmbedViewProps> = ({
       const driftSec = Math.abs(media.currentTime - targetTime);
       const now = Date.now();
       if (
-        (forceSeek && driftSec > 0.4) ||
-        (driftSec > (sync.playing ? 1.5 : 0.75) && now - lastViewerSeekAtRef.current >= 1800)
+        media.readyState >= 1 &&
+        ((forceSeek && driftSec > 0.4) ||
+          (driftSec > (sync.playing ? 1.5 : 0.75) && now - lastViewerSeekAtRef.current >= 1800))
       ) {
         lastViewerSeekAtRef.current = now;
         await desktop.netmirror.applyMediaCommand({ action: 'seek', currentTime: targetTime });
@@ -525,6 +529,37 @@ export const NetMirrorEmbedView: React.FC<NetMirrorEmbedViewProps> = ({
     roomSync,
     applyTargetPlaybackToWebView,
     scheduleBoundsSync,
+  ]);
+
+  // Immediately sync duration once a viewer navigation inside NetMirror finishes settling on the target page
+  useEffect(() => {
+    if (
+      !desktop ||
+      !roomCode ||
+      !roomSync ||
+      roomSync.isController ||
+      desktopState.status !== 'ready' ||
+      desktopState.navigating
+    ) {
+      return;
+    }
+    const sync = roomSync.syncState;
+    if (!sync?.url) {
+      return;
+    }
+    const normTarget = normalizeComparableNetMirrorUrl(sync.url);
+    const normCurrent = normalizeComparableNetMirrorUrl(desktopState.currentUrl);
+    if (normTarget && normTarget === normCurrent) {
+      void applyTargetPlaybackToWebView(sync, true);
+    }
+  }, [
+    desktop,
+    roomCode,
+    roomSync,
+    desktopState.status,
+    desktopState.navigating,
+    desktopState.currentUrl,
+    applyTargetPlaybackToWebView,
   ]);
 
   // Controller: broadcast NetMirror navigation changes once the Desktop WebContentsView settles on a page
@@ -818,6 +853,23 @@ export const NetMirrorEmbedView: React.FC<NetMirrorEmbedViewProps> = ({
       setIframeError(false);
       setIframeLoading(true);
       setIframeKey((k) => k + 1);
+    }
+  };
+
+  const handleClearPopupAds = async () => {
+    if (!desktop?.netmirror.clearPopupAds || isClearingPopups) {
+      return;
+    }
+    setIsClearingPopups(true);
+    try {
+      await desktop.netmirror.clearPopupAds();
+      setDesktopState((prev) => ({
+        ...prev,
+        popupCount: 0,
+        lastPopupUrl: undefined,
+      }));
+    } finally {
+      setIsClearingPopups(false);
     }
   };
 
@@ -1164,6 +1216,24 @@ export const NetMirrorEmbedView: React.FC<NetMirrorEmbedViewProps> = ({
             </>
           )}
 
+          {desktop && desktop.netmirror.clearPopupAds && (
+            <Button
+              type="button"
+              size="sm"
+              variant={Number(desktopState.popupCount || 0) > 0 ? 'primary' : 'secondary'}
+              disabled={isClearingPopups}
+              onClick={() => void handleClearPopupAds()}
+              data-testid="netmirror-clear-popup-ads"
+            >
+              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>
+                {Number(desktopState.popupCount || 0) > 0
+                  ? `Clear Popup Ads (${desktopState.popupCount})`
+                  : 'Clear Popup Ads'}
+              </span>
+            </Button>
+          )}
+
           {desktop && !isAndroidRuntime && extensionStatus && (
             <span data-testid="netmirror-extension-badge" className="inline-flex">
               <StatusBadge tone={extensionStatus.loaded ? 'success' : 'warning'}>
@@ -1427,6 +1497,30 @@ export const NetMirrorEmbedView: React.FC<NetMirrorEmbedViewProps> = ({
         </div>
       )}
 
+      {/* Website Room Server 2 Live Status Summary (shows Admin playback even in browser before launching app) */}
+      {!anyFullscreen && !desktop && roomCode && roomSync?.syncState?.url && (
+        <div
+          data-testid="netmirror-web-room-sync-banner"
+          className="px-3.5 py-2 border-b border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] flex flex-wrap items-center justify-between gap-2 text-xs"
+        >
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <StatusBadge tone={roomSync.syncState.playing ? 'success' : 'neutral'}>
+              <span>{roomSync.syncState.playing ? 'App Playing' : 'App Paused'}</span>
+            </StatusBadge>
+            <span className="font-medium text-[var(--mb-text-primary)] truncate max-w-[240px]">
+              {roomSync.syncState.title || 'NetMirror'}
+            </span>
+            <span className="font-mono text-[11px] text-[var(--mb-text-secondary)]">
+              {formatSyncClock(roomSync.syncState.currentTime)}
+              {roomSync.syncState.duration > 0 ? ` / ${formatSyncClock(roomSync.syncState.duration)}` : ''}
+            </span>
+          </div>
+          <span className="text-[11px] text-[var(--mb-text-muted)]">
+            Open Application to jump to this synced page &amp; timeline
+          </span>
+        </div>
+      )}
+
       {/* Third-Party Disclaimer */}
       {!anyFullscreen && (
         <div
@@ -1436,9 +1530,11 @@ export const NetMirrorEmbedView: React.FC<NetMirrorEmbedViewProps> = ({
           <span>
             NetMirror is a third-party external website not affiliated with Movbee. Browsing, accounts, and streams are served directly by NetMirror.
           </span>
-          {desktopState.lastPopupUrl && (
+          {(Number(desktopState.popupCount || 0) > 0 || desktopState.lastPopupUrl) && (
             <span className="text-[var(--mb-text-secondary)]">
-              External link opened in browser
+              {Number(desktopState.popupCount || 0) > 0
+                ? `${desktopState.popupCount} background popup ad${desktopState.popupCount === 1 ? '' : 's'} hidden — use Clear Popup Ads`
+                : 'Popup opened quietly inside app'}
             </span>
           )}
         </div>

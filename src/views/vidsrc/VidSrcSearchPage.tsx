@@ -3,7 +3,11 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { Search } from 'lucide-react';
 import { useAppSettings } from '../../context/SettingsContext';
 import { api, getToken } from '../../services/api';
-import type { TmdbMediaCard } from '../../utils/onlineMoviesHelpers';
+import {
+  buildTmdbImageUrl,
+  formatRatingScore,
+  type TmdbMediaCard,
+} from '../../utils/onlineMoviesHelpers';
 import {
   deduplicateMetadataItems,
   netmirrorMetadataProvider,
@@ -33,7 +37,7 @@ export const VidSrcSearchPage: React.FC = () => {
   const [debouncedInput, setDebouncedInput] = useState<string>(initialQuery.trim());
   const [mode, setMode] = useState<SearchMode>(() => {
     if (initialProvider === 'netmirror') return 'netmirror';
-    if (hasAuthToken && initialQuery && !/^(?:tt)?\d+$/i.test(initialQuery.trim())) return 'tmdb';
+    if (hasAuthToken && (!initialQuery || !/^(?:tt)?\d+$/i.test(initialQuery.trim()))) return 'tmdb';
     return 'ids';
   });
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
@@ -442,21 +446,27 @@ export const VidSrcSearchPage: React.FC = () => {
               {tmdbResults.length} {t.search.resultsCount}
             </p>
             <div className="flex flex-wrap gap-3.5">
-              {tmdbResults.map((item) => (
-                <VidSrcPosterCard
-                  key={`tmdb-${item.mediaType}-${item.tmdbId}`}
-                  id={String(item.tmdbId)}
-                  mediaType={item.mediaType}
-                  title={item.title}
-                  year={item.releaseYear ? Number(item.releaseYear) : null}
-                  rating={item.voteAverage}
-                  to={
-                    item.mediaType === 'tv'
-                      ? `/tv/${encodeURIComponent(String(item.tmdbId))}`
-                      : `/movie/${encodeURIComponent(String(item.tmdbId))}`
-                  }
-                />
-              ))}
+              {tmdbResults.map((item) => {
+                const tmdbPoster = buildTmdbImageUrl(item.posterPath, 'w342');
+                const ratingStr = formatRatingScore(item.voteAverage);
+                return (
+                  <VidSrcPosterCard
+                    key={`tmdb-${item.mediaType}-${item.tmdbId}`}
+                    id={String(item.tmdbId)}
+                    mediaType={item.mediaType}
+                    title={item.title}
+                    poster={tmdbPoster}
+                    year={item.releaseYear ? Number(item.releaseYear) : null}
+                    rating={ratingStr ? Number(ratingStr) : item.voteAverage}
+                    enrichOnVisible={!tmdbPoster}
+                    to={
+                      item.mediaType === 'tv'
+                        ? `/tv/${encodeURIComponent(String(item.tmdbId))}`
+                        : `/movie/${encodeURIComponent(String(item.tmdbId))}`
+                    }
+                  />
+                );
+              })}
             </div>
           </div>
         )}

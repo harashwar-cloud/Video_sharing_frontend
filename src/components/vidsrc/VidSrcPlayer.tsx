@@ -888,7 +888,7 @@ export const VidSrcPlayer: React.FC<VidSrcPlayerProps> = ({
           key={`${mode}-${mediaId}-${season}-${episode}-${embedUrl}`}
           src={embedUrl}
           title={title}
-          loading="lazy"
+          loading="eager"
           allowFullScreen
           allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
           onLoad={() => setIframeLoaded(true)}

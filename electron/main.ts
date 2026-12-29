@@ -377,6 +377,14 @@ function registerIpcHandlers(): void {
     return controller.getState();
   });
 
+  ipcMain.handle('netmirror:clear-popup-ads', (event) => {
+    const controller = assertAuthorizedSender(event.sender);
+    if (!controller) {
+      return 0;
+    }
+    return controller.clearPopupAds();
+  });
+
   ipcMain.handle('netmirror:toggle-fullscreen', async (event) => {
     const controller = assertAuthorizedSender(event.sender);
     if (!controller) {

@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { AlertCircle, ArrowLeft, Play, Settings, Star, Tv } from 'lucide-react';
 import { useAppSettings } from '../../context/SettingsContext';
+import { api, getToken } from '../../services/api';
+import { buildTmdbImageUrl } from '../../utils/onlineMoviesHelpers';
 import { buildTvProgressKey, getSavedProgressSeconds } from '../../lib/progress';
 import {
   sanitizeTmdbPosterUrl,
@@ -31,22 +33,54 @@ export const VidSrcTvDetailPage: React.FC = () => {
     setLoading(true);
     setNotFound(false);
 
-    vidsrcProvider
-      .getTvInfo(cleanId)
-      .then((res) => {
+    const isNumericTmdb = /^\d+$/.test(cleanId);
+    const tmdbPromise =
+      getToken() && isNumericTmdb
+        ? api.getOnlineTvDetails(Number(cleanId)).catch(() => null)
+        : Promise.resolve(null);
+
+    Promise.all([vidsrcProvider.getTvInfo(cleanId).catch(() => null), tmdbPromise])
+      .then(([res, tmdbRes]) => {
         if (cancelled) return;
-        if (!res) {
-          setInfo(null);
-          setNotFound(true);
-          return;
-        }
-        setInfo(res);
-        setNotFound(false);
-        const firstSeason = res.seasons?.[0]?.season ?? 1;
-        setSelectedSeason(firstSeason);
-      })
-      .catch(() => {
-        if (!cancelled) {
+        if (res) {
+          const fallbackPoster = buildTmdbImageUrl(tmdbRes?.posterPath, 'w500');
+          setInfo({
+            ...res,
+            poster: res.poster || fallbackPoster,
+            year: res.year ?? (tmdbRes?.releaseYear ? Number(tmdbRes.releaseYear) : null),
+            imdb_rating: res.imdb_rating ?? tmdbRes?.voteAverage ?? null,
+          });
+          setNotFound(false);
+          const firstSeason = res.seasons?.[0]?.season ?? 1;
+          setSelectedSeason(firstSeason);
+        } else if (tmdbRes && Array.isArray(tmdbRes.seasons) && tmdbRes.seasons.length > 0) {
+          const mappedSeasons = tmdbRes.seasons
+            .filter((s) => s.episodeCount > 0)
+            .map((s) => ({
+              season: s.seasonNumber,
+              episodes: s.episodeCount,
+              first_episode: 1,
+              last_episode: s.episodeCount,
+              quality: 'HD',
+            }));
+          const fallbackSeasons = mappedSeasons.length > 0
+            ? mappedSeasons
+            : [{ season: 1, episodes: 1, first_episode: 1, last_episode: 1, quality: 'HD' }];
+          setInfo({
+            status_code: 200,
+            type: 'tv',
+            imdb_id: null,
+            tmdb_id: String(tmdbRes.tmdbId),
+            title: tmdbRes.title,
+            year: tmdbRes.releaseYear ? Number(tmdbRes.releaseYear) : null,
+            imdb_rating: tmdbRes.voteAverage ?? null,
+            poster: buildTmdbImageUrl(tmdbRes.posterPath, 'w500'),
+            seasons: fallbackSeasons,
+            total_episodes: fallbackSeasons.reduce((acc, s) => acc + s.episodes, 0),
+          });
+          setNotFound(false);
+          setSelectedSeason(fallbackSeasons[0].season);
+        } else {
           setInfo(null);
           setNotFound(true);
         }

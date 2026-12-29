@@ -23,10 +23,30 @@ import {
   ThemeToggleButton,
   UserAvatar,
 } from '../components/ui';
+import RoomWorkspaceErrorBoundary from '../components/room/RoomWorkspaceErrorBoundary';
 
-const YouTubeSyncPanel = lazy(() => import('../components/room/YouTubeSyncPanel'));
-const ChromeSyncPanel = lazy(() => import('../components/room/ChromeSyncPanel'));
-const OnlineMoviesPanel = lazy(() => import('../components/room/OnlineMoviesPanel'));
+function retryDynamicImport<T>(
+  factory: () => Promise<T>,
+  retries = 2,
+  delayMs = 300
+): Promise<T> {
+  return factory().catch((err) => {
+    if (retries <= 0) throw err;
+    return new Promise<T>((resolve) => setTimeout(resolve, delayMs)).then(() =>
+      retryDynamicImport(factory, retries - 1, delayMs * 2)
+    );
+  });
+}
+
+const YouTubeSyncPanel = lazy(() =>
+  retryDynamicImport(() => import('../components/room/YouTubeSyncPanel'))
+);
+const ChromeSyncPanel = lazy(() =>
+  retryDynamicImport(() => import('../components/room/ChromeSyncPanel'))
+);
+const OnlineMoviesPanel = lazy(() =>
+  retryDynamicImport(() => import('../components/room/OnlineMoviesPanel'))
+);
 
 const YouTubeIcon: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
   <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
@@ -252,20 +272,23 @@ export const Room: React.FC = () => {
           ? 'movies'
           : 'video'
   );
+  const [workspaceResetNonce, setWorkspaceResetNonce] = useState<number>(0);
+
   useEffect(() => {
-    if (isDesktop) {
-      if (workspaceMode !== 'movies') {
-        setWorkspaceMode('movies');
-      }
-      return;
+    if (isDesktop && workspaceMode !== 'movies') {
+      setWorkspaceMode('movies');
     }
+  }, [isDesktop, workspaceMode]);
+
+  useEffect(() => {
+    if (isDesktop) return;
     const mode = new URLSearchParams(location.search).get('mode');
     if (mode === 'video' || mode === 'youtube' || mode === 'chrome' || mode === 'movies') {
       setWorkspaceMode(mode);
     } else if (mode === 'netmirror') {
       setWorkspaceMode('movies');
     }
-  }, [isDesktop, location.search, workspaceMode]);
+  }, [isDesktop, location.search]);
   const [roomJoined, setRoomJoined] = useState(false);
   const [joinPhase, setJoinPhase] = useState<'loading' | 'password_required' | 'not_found' | 'ended' | 'error' | 'joined'>('loading');
   const [roomPasswordInput, setRoomPasswordInput] = useState('');
@@ -1181,6 +1204,9 @@ export const Room: React.FC = () => {
                 }
               : prev
           );
+          if (msg.action === 'MOVIE_LOAD' || msg.action === 'MOVIE_PLAY') {
+            setWorkspaceMode('movies');
+          }
           return;
         }
         if (
@@ -1617,7 +1643,17 @@ export const Room: React.FC = () => {
         });
       } catch (err: any) {
         if (err?.status === 404 || err?.status === 410) {
-          setRoomEnded(true);
+          try {
+            const roomStatus = await api.getRoomDetails(roomCode);
+            if (!active) return;
+            if (roomStatus?.active === false) {
+              setRoomEnded(true);
+            }
+          } catch (confirmErr: any) {
+            if (active && (confirmErr?.status === 404 || confirmErr?.status === 410)) {
+              setRoomEnded(true);
+            }
+          }
         }
       }
     };
@@ -3381,13 +3417,13 @@ export const Room: React.FC = () => {
       )}
 
       {/* Main Content */}
-      <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
+      <div className="flex-1 min-h-0 flex flex-col lg:flex-row lg:overflow-hidden">
         {/* Left: Watch Video / YouTube / Chrome Sync / Online Movies */}
         <div
           className={
             hideRoomChromeForFullscreen
               ? 'flex-1 min-h-0 p-0 m-0 flex flex-col overflow-hidden'
-              : 'flex-1 min-h-0 p-4 sm:p-6 flex flex-col gap-5 overflow-y-auto'
+              : 'flex-1 min-h-0 min-w-0 p-4 sm:p-6 flex flex-col gap-5 overflow-y-auto'
           }
         >
           <>
@@ -3432,61 +3468,96 @@ export const Room: React.FC = () => {
               </div>
               )}
 
-              <div className={workspaceMode !== 'video' ? 'flex-1 flex flex-col min-h-0' : undefined}>
+              <div className={workspaceMode !== 'video' ? 'flex-1 flex flex-col min-h-0 min-w-0' : undefined}>
                 {workspaceMode === 'video' ? (
                   renderVideoArea()
                 ) : roomJoined && !roomEnded ? (
-                  <Suspense
-                    fallback={
-                      <div className="flex-1 flex items-center justify-center p-6 text-sm text-[var(--mb-text-muted)]">
-                        Loading room workspace...
+                  <RoomWorkspaceErrorBoundary
+                    key={`${workspaceMode}-${workspaceResetNonce}`}
+                    workspaceLabel={
+                      workspaceMode === 'movies'
+                        ? 'Online Movies'
+                        : workspaceMode === 'youtube'
+                          ? 'YouTube Sync'
+                          : 'Chrome Sync'
+                    }
+                    onRetry={() => setWorkspaceResetNonce((n) => n + 1)}
+                    onSwitchToVideo={() => setWorkspaceMode('video')}
+                  >
+                    <Suspense
+                      fallback={
+                        <div className="flex-1 flex items-center justify-center p-6 text-sm text-[var(--mb-text-muted)]">
+                          Loading room workspace...
+                        </div>
+                      }
+                    >
+                      {workspaceMode === 'youtube' ? (
+                        <YouTubeSyncPanel
+                          roomCode={roomCode}
+                          youtubeSync={room?.youtubeSync ?? null}
+                          lastSignalAction={lastYouTubeSignalAction}
+                          clockOffsetMs={clockOffsetMs}
+                          isRoomAdmin={isRoomAdmin}
+                          onRoomUpdated={(updatedRoom) => setRoom(updatedRoom)}
+                          onSendYouTubeSync={(params) => socketClientRef.current?.sendYouTubeSync(params)}
+                          onRequestRoomSync={() => socketClientRef.current?.sendSyncRequest()}
+                        />
+                      ) : workspaceMode === 'chrome' ? (
+                        <ChromeSyncPanel roomCode={roomCode} isRoomAdmin={isRoomAdmin} />
+                      ) : (
+                        <OnlineMoviesPanel
+                          key={`online-movies-panel-${workspaceResetNonce}`}
+                          roomCode={roomCode}
+                          onlineMovieSync={room?.onlineMovieSync ?? null}
+                          onlineMovieWaitStatus={onlineMovieWaitStatus}
+                          lastSignalAction={lastOnlineMovieSignalAction}
+                          netmirrorSync={room?.netmirrorSync ?? null}
+                          netmirrorWaitStatus={netmirrorWaitStatus}
+                          lastNetMirrorSignalAction={lastNetMirrorSignalAction}
+                          clockOffsetMs={clockOffsetMs}
+                          currentUsername={username}
+                          isRoomAdmin={isRoomAdmin}
+                          roomMembers={roomMembers}
+                          onRoomUpdated={(updatedRoom) => setRoom(updatedRoom)}
+                          onSendOnlineMovieSync={(params) =>
+                            socketClientRef.current?.sendOnlineMovieSync(params)
+                          }
+                          onSendOnlineMovieReadiness={(params) =>
+                            socketClientRef.current?.sendOnlineMovieReadiness(params)
+                          }
+                          onSendNetMirrorSync={(params) =>
+                            socketClientRef.current?.sendNetMirrorSync(params)
+                          }
+                          onSendNetMirrorReadiness={(params) =>
+                            socketClientRef.current?.sendNetMirrorReadiness(params)
+                          }
+                          onRequestRoomSync={() => socketClientRef.current?.sendSyncRequest()}
+                        />
+                      )}
+                    </Suspense>
+                  </RoomWorkspaceErrorBoundary>
+                ) : (
+                  <EmptyState
+                    icon={<AlertCircle className="w-6 h-6 text-rose-400" aria-hidden="true" />}
+                    title={roomEnded ? 'Room Session Ended' : 'Connecting Room Workspace'}
+                    description={
+                      roomEnded
+                        ? 'This watch room has ended. Return to the dashboard or reload to recheck the room status.'
+                        : 'Finalizing room connection before loading the workspace.'
+                    }
+                    action={
+                      <div className="flex flex-wrap items-center justify-center gap-3">
+                        <Button type="button" variant="primary" onClick={() => loadRoomInfo()}>
+                          Reload Room
+                        </Button>
+                        <Button type="button" variant="secondary" onClick={() => navigate(exitDestination)}>
+                          <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+                          {isDesktop ? 'Back to Online Movies' : 'Back to Dashboard'}
+                        </Button>
                       </div>
                     }
-                  >
-                    {workspaceMode === 'youtube' ? (
-                      <YouTubeSyncPanel
-                        roomCode={roomCode}
-                        youtubeSync={room?.youtubeSync ?? null}
-                        lastSignalAction={lastYouTubeSignalAction}
-                        clockOffsetMs={clockOffsetMs}
-                        isRoomAdmin={isRoomAdmin}
-                        onRoomUpdated={(updatedRoom) => setRoom(updatedRoom)}
-                        onSendYouTubeSync={(params) => socketClientRef.current?.sendYouTubeSync(params)}
-                        onRequestRoomSync={() => socketClientRef.current?.sendSyncRequest()}
-                      />
-                    ) : workspaceMode === 'chrome' ? (
-                      <ChromeSyncPanel roomCode={roomCode} isRoomAdmin={isRoomAdmin} />
-                    ) : (
-                      <OnlineMoviesPanel
-                        roomCode={roomCode}
-                        onlineMovieSync={room?.onlineMovieSync ?? null}
-                        onlineMovieWaitStatus={onlineMovieWaitStatus}
-                        lastSignalAction={lastOnlineMovieSignalAction}
-                        netmirrorSync={room?.netmirrorSync ?? null}
-                        netmirrorWaitStatus={netmirrorWaitStatus}
-                        lastNetMirrorSignalAction={lastNetMirrorSignalAction}
-                        clockOffsetMs={clockOffsetMs}
-                        currentUsername={username}
-                        isRoomAdmin={isRoomAdmin}
-                        roomMembers={roomMembers}
-                        onRoomUpdated={(updatedRoom) => setRoom(updatedRoom)}
-                        onSendOnlineMovieSync={(params) =>
-                          socketClientRef.current?.sendOnlineMovieSync(params)
-                        }
-                        onSendOnlineMovieReadiness={(params) =>
-                          socketClientRef.current?.sendOnlineMovieReadiness(params)
-                        }
-                        onSendNetMirrorSync={(params) =>
-                          socketClientRef.current?.sendNetMirrorSync(params)
-                        }
-                        onSendNetMirrorReadiness={(params) =>
-                          socketClientRef.current?.sendNetMirrorReadiness(params)
-                        }
-                        onRequestRoomSync={() => socketClientRef.current?.sendSyncRequest()}
-                      />
-                    )}
-                  </Suspense>
-                ) : null}
+                  />
+                )}
               </div>
             </>
         </div>

@@ -1,4 +1,4 @@
-import { BrowserWindow, WebContentsView, session, shell, type WebFrameMain } from 'electron';
+import { BrowserWindow, WebContentsView, session, type WebFrameMain } from 'electron';
 import {
   ensureNetMirrorExtensionLoaded,
   selectNetMirrorExtensionFolder,
@@ -7,6 +7,7 @@ import {
 import {
   NETMIRROR_ENTRY_URL,
   isAllowedNetMirrorUrl,
+  isDynamicRotatedNetMirrorUrl,
   normalizeSafeNetMirrorTarget,
   sanitizeExternalPopupUrl,
   sanitizeMediaCommand,
@@ -37,10 +38,12 @@ export interface NetMirrorViewState {
   errorCode?: number;
   errorDescription?: string;
   lastPopupUrl?: string;
+  popupCount?: number;
 }
 
 const NETMIRROR_PARTITION = 'persist:netmirror';
 const ERR_ABORTED = -3;
+const MAX_POPUP_WINDOWS = 15;
 
 let permissionsConfigured = false;
 
@@ -52,13 +55,17 @@ function configureNetMirrorSessionPermissions(): void {
   const nmSession = session.fromPartition(NETMIRROR_PARTITION);
 
   nmSession.setPermissionRequestHandler((webContents, permission, callback) => {
+    const url = webContents.getURL();
     const allowed =
-      permission === 'fullscreen' && isAllowedNetMirrorUrl(webContents.getURL());
+      permission === 'fullscreen' && (isAllowedNetMirrorUrl(url) || isDynamicRotatedNetMirrorUrl(url));
     callback(allowed);
   });
 
   nmSession.setPermissionCheckHandler((_webContents, permission, requestingOrigin) => {
-    return permission === 'fullscreen' && isAllowedNetMirrorUrl(requestingOrigin);
+    return (
+      permission === 'fullscreen' &&
+      (isAllowedNetMirrorUrl(requestingOrigin) || isDynamicRotatedNetMirrorUrl(requestingOrigin))
+    );
   });
 }
 
@@ -66,6 +73,8 @@ export class NetMirrorViewController {
   private readonly hostWindow: BrowserWindow;
   private readonly onStateEmit: (state: NetMirrorViewState) => void;
   private view: WebContentsView | null = null;
+  private readonly popupWindows = new Set<BrowserWindow>();
+  private readonly redirectedSessionHosts = new Set<string>();
   private attached = false;
   private hasLoadedOnce = false;
   private hasInitialRender = false;
@@ -84,6 +93,7 @@ export class NetMirrorViewController {
     canGoForward: false,
     isHtmlFullscreen: false,
     isWindowFullscreen: false,
+    popupCount: 0,
   };
 
   constructor(hostWindow: BrowserWindow, onStateEmit: (state: NetMirrorViewState) => void) {
@@ -110,6 +120,50 @@ export class NetMirrorViewController {
     };
     this.onStateEmit({ ...this.state });
     return { ...this.state };
+  }
+
+  private isPermittedNetMirrorUrl(rawUrl: string): boolean {
+    if (isAllowedNetMirrorUrl(rawUrl)) {
+      return true;
+    }
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol !== 'https:' || parsed.username || parsed.password) {
+        return false;
+      }
+      const host = parsed.hostname.trim().toLowerCase().replace(/\.+$/, '');
+      return this.redirectedSessionHosts.has(host);
+    } catch {
+      return false;
+    }
+  }
+
+  private recordNetMirrorRedirectIfPermitted(targetUrl: string): void {
+    if (isAllowedNetMirrorUrl(targetUrl)) {
+      return;
+    }
+    if (isDynamicRotatedNetMirrorUrl(targetUrl)) {
+      try {
+        const host = new URL(targetUrl).hostname.trim().toLowerCase().replace(/\.+$/, '');
+        if (host) {
+          this.redirectedSessionHosts.add(host);
+        }
+      } catch {
+        // Ignore invalid redirect URL.
+      }
+    }
+  }
+
+  private emitToRendererSafeError(url: string, description: string): void {
+    this.mainFrameFailed = true;
+    this.hasInitialRender = false;
+    this.emitState({
+      status: 'error',
+      navigating: false,
+      currentUrl: url || this.state.currentUrl,
+      errorDescription: description,
+    });
+    this.syncAttachmentAndBounds();
   }
 
   private exitingHtmlFullscreen = false;
@@ -237,6 +291,76 @@ export class NetMirrorViewController {
     }
   }
 
+  private trackPopupWindow(popupWin: BrowserWindow, initialUrl?: string): void {
+    while (this.popupWindows.size >= MAX_POPUP_WINDOWS) {
+      const oldest = this.popupWindows.values().next().value;
+      if (!oldest) break;
+      this.popupWindows.delete(oldest);
+      if (!oldest.isDestroyed()) {
+        oldest.destroy();
+      }
+    }
+    if (!popupWin.isDestroyed()) {
+      popupWin.setSkipTaskbar(true);
+      popupWin.hide();
+      popupWin.webContents.setAudioMuted(true);
+      popupWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+      popupWin.webContents.on('will-navigate', (event, targetUrl) => {
+        if (!sanitizeExternalPopupUrl(targetUrl)) {
+          event.preventDefault();
+        }
+      });
+    }
+    this.popupWindows.add(popupWin);
+    popupWin.once('closed', () => {
+      this.popupWindows.delete(popupWin);
+      this.emitState({ popupCount: this.popupWindows.size });
+    });
+    const safeUrl = sanitizeExternalPopupUrl(initialUrl ?? '');
+    this.emitState({
+      popupCount: this.popupWindows.size,
+      ...(safeUrl ? { lastPopupUrl: safeUrl } : {}),
+    });
+  }
+
+  private openHiddenPopupUrl(safeUrl: string): void {
+    if (this.hostWindow.isDestroyed()) {
+      return;
+    }
+    const popupWin = new BrowserWindow({
+      show: false,
+      width: 320,
+      height: 240,
+      skipTaskbar: true,
+      focusable: false,
+      webPreferences: {
+        partition: NETMIRROR_PARTITION,
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+        webSecurity: true,
+        allowRunningInsecureContent: false,
+      },
+    });
+    this.trackPopupWindow(popupWin, safeUrl);
+    void popupWin.loadURL(safeUrl).catch(() => {});
+  }
+
+  clearPopupAds(): number {
+    const count = this.popupWindows.size;
+    if (count > 0) {
+      const snapshot = Array.from(this.popupWindows);
+      this.popupWindows.clear();
+      for (const popupWin of snapshot) {
+        if (!popupWin.isDestroyed()) {
+          popupWin.destroy();
+        }
+      }
+    }
+    this.emitState({ popupCount: 0, lastPopupUrl: undefined });
+    return count;
+  }
+
   private ensureView(): WebContentsView {
     if (this.view && !this.view.webContents.isDestroyed()) {
       return this.view;
@@ -262,25 +386,50 @@ export class NetMirrorViewController {
 
     wc.setWindowOpenHandler((details) => {
       const safeExternal = sanitizeExternalPopupUrl(details.url);
-      if (safeExternal) {
-        this.emitState({ lastPopupUrl: safeExternal });
-        void shell.openExternal(safeExternal);
+      if (safeExternal || details.url === 'about:blank') {
+        return {
+          action: 'allow',
+          overrideBrowserWindowOptions: {
+            show: false,
+            width: 320,
+            height: 240,
+            skipTaskbar: true,
+            focusable: false,
+            webPreferences: {
+              partition: NETMIRROR_PARTITION,
+              contextIsolation: true,
+              nodeIntegration: false,
+              sandbox: true,
+              webSecurity: true,
+              allowRunningInsecureContent: false,
+            },
+          },
+        };
       }
       return { action: 'deny' };
+    });
+
+    wc.on('did-create-window', (popupWin, details) => {
+      this.trackPopupWindow(popupWin, details.url);
+    });
+
+    wc.on('will-redirect', (details) => {
+      if (details.isMainFrame) {
+        this.recordNetMirrorRedirectIfPermitted(details.url);
+      }
     });
 
     wc.on('will-navigate', (event, targetUrl) => {
       if (!event.isMainFrame) {
         return;
       }
-      if (isAllowedNetMirrorUrl(targetUrl)) {
+      if (this.isPermittedNetMirrorUrl(targetUrl)) {
         return;
       }
       event.preventDefault();
       const safeExternal = sanitizeExternalPopupUrl(targetUrl);
       if (safeExternal) {
-        this.emitState({ lastPopupUrl: safeExternal });
-        void shell.openExternal(safeExternal);
+        this.openHiddenPopupUrl(safeExternal);
       }
     });
 
@@ -296,7 +445,7 @@ export class NetMirrorViewController {
 
     const markReadyIfPermitted = () => {
       const loadedUrl = wc.getURL() || this.state.currentUrl;
-      if (this.mainFrameFailed || !isAllowedNetMirrorUrl(loadedUrl)) {
+      if (this.mainFrameFailed || !this.isPermittedNetMirrorUrl(loadedUrl)) {
         return;
       }
       this.hasInitialRender = true;
@@ -314,6 +463,18 @@ export class NetMirrorViewController {
     wc.on('did-finish-load', markReadyIfPermitted);
 
     wc.on('did-stop-loading', () => {
+      const loadedUrl = wc.getURL() || this.state.currentUrl;
+      if (!this.mainFrameFailed && this.state.status === 'loading') {
+        if (this.isPermittedNetMirrorUrl(loadedUrl)) {
+          markReadyIfPermitted();
+          return;
+        }
+        this.emitToRendererSafeError(
+          loadedUrl,
+          'NetMirror redirected to an unrecognized domain. Use Open in new tab or try again.'
+        );
+        return;
+      }
       if (this.state.navigating) {
         this.emitState({ navigating: false });
       }
@@ -348,6 +509,7 @@ export class NetMirrorViewController {
 
     wc.on('did-redirect-navigation', (details) => {
       if (details.isMainFrame) {
+        this.recordNetMirrorRedirectIfPermitted(details.url);
         this.emitState({ currentUrl: details.url });
       }
     });
@@ -585,7 +747,7 @@ export class NetMirrorViewController {
       errorDescription: undefined,
     });
     const current = view.webContents.getURL();
-    if (current && isAllowedNetMirrorUrl(current)) {
+    if (current && this.isPermittedNetMirrorUrl(current)) {
       view.webContents.reload();
     } else {
       this.hasLoadedOnce = true;
@@ -648,10 +810,12 @@ export class NetMirrorViewController {
   }
 
   loadUrl(rawUrl: unknown): NetMirrorViewState {
-    if (typeof rawUrl !== 'string' || !isAllowedNetMirrorUrl(rawUrl)) {
+    if (typeof rawUrl !== 'string' || !this.isPermittedNetMirrorUrl(rawUrl)) {
       return this.getState();
     }
-    const safeUrl = normalizeSafeNetMirrorTarget(rawUrl);
+    const safeUrl = isAllowedNetMirrorUrl(rawUrl)
+      ? normalizeSafeNetMirrorTarget(rawUrl)
+      : new URL(rawUrl).toString();
     const view = this.ensureView();
     const current = view.webContents.getURL();
     if (current === safeUrl) {
@@ -1010,6 +1174,7 @@ export class NetMirrorViewController {
   }
 
   destroy(): void {
+    this.clearPopupAds();
     this.unmount();
     if (this.view && !this.view.webContents.isDestroyed()) {
       this.view.webContents.close();

@@ -7,6 +7,7 @@ import {
   isAllowedAppNavigation,
   isAllowedNetMirrorHost,
   isAllowedNetMirrorUrl,
+  isDynamicRotatedNetMirrorUrl,
   normalizeSafeNetMirrorTarget,
   parseDesktopDeepLinkUrl,
   resolveSafeDistFile,
@@ -33,18 +34,27 @@ import {
 } from '../src/lib/desktopBridge.ts';
 
 test('Electron NetMirror host and URL validation enforces HTTPS NetMirror origins only', () => {
+  assert.equal(isAllowedNetMirrorHost('netmirror.show'), true);
   assert.equal(isAllowedNetMirrorHost('netmirror.mov'), true);
   assert.equal(isAllowedNetMirrorHost('netmirror.fast'), true);
   assert.equal(isAllowedNetMirrorHost('cdn.netmirror.mov'), true);
   assert.equal(isAllowedNetMirrorHost('netmirror.mov.evil.com'), false);
   assert.equal(isAllowedNetMirrorHost('evilnetmirror.mov'), false);
 
+  assert.equal(isAllowedNetMirrorUrl('https://netmirror.show/home'), true);
   assert.equal(isAllowedNetMirrorUrl('https://netmirror.mov/home'), true);
   assert.equal(isAllowedNetMirrorUrl('https://netmirror.fast/'), true);
   assert.equal(isAllowedNetMirrorUrl('http://netmirror.mov/'), false);
   assert.equal(isAllowedNetMirrorUrl('https://user:pass@netmirror.mov/'), false);
   assert.equal(isAllowedNetMirrorUrl('javascript:alert(1)'), false);
 
+  assert.equal(isDynamicRotatedNetMirrorUrl('https://netmirror.show/'), true);
+  assert.equal(isDynamicRotatedNetMirrorUrl('https://netmirror.watch/'), true);
+  assert.equal(isDynamicRotatedNetMirrorUrl('https://netmirror.mov.evil.com/'), false);
+  assert.equal(isDynamicRotatedNetMirrorUrl('https://evilnetmirror.mov/'), false);
+  assert.equal(isDynamicRotatedNetMirrorUrl('http://netmirror.show/'), false);
+
+  assert.equal(normalizeSafeNetMirrorTarget('https://netmirror.show/search?q=test'), 'https://netmirror.show/search?q=test');
   assert.equal(normalizeSafeNetMirrorTarget('https://netmirror.mov/search?q=test'), 'https://netmirror.mov/search?q=test');
   assert.equal(normalizeSafeNetMirrorTarget('https://evil.example.com/'), NETMIRROR_ENTRY_URL);
 });
@@ -345,4 +355,22 @@ test('sanitizeMediaCommand and one-shot session room grants validate strictly', 
       (globalThis as { window?: unknown }).window = prevWindow;
     }
   }
+});
+
+test('Desktop and Mobile NetMirror integrations isolate popup ads silently and support Clear Popup Ads', () => {
+  const root = process.cwd();
+  const viewSrc = fs.readFileSync(path.join(root, 'electron/netmirror-view.ts'), 'utf8');
+  const mainSrc = fs.readFileSync(path.join(root, 'electron/main.ts'), 'utf8');
+  const preloadSrc = fs.readFileSync(path.join(root, 'electron/preload.ts'), 'utf8');
+  const bridgeSrc = fs.readFileSync(path.join(root, 'src/lib/desktopBridge.ts'), 'utf8');
+  const embedSrc = fs.readFileSync(path.join(root, 'src/components/vidsrc/NetMirrorEmbedView.tsx'), 'utf8');
+
+  assert.ok(viewSrc.includes('popupWindows') && viewSrc.includes('clearPopupAds'));
+  assert.ok(viewSrc.includes('show: false') && viewSrc.includes('skipTaskbar: true') && viewSrc.includes('setAudioMuted(true)'));
+  assert.equal(viewSrc.includes('shell.openExternal'), false, 'NetMirror popup handler must keep popup ads hidden inside app rather than launching external browser');
+  assert.ok(mainSrc.includes("ipcMain.handle('netmirror:clear-popup-ads'"));
+  assert.ok(preloadSrc.includes("CLEAR_POPUP_ADS: 'netmirror:clear-popup-ads'"));
+  assert.ok(bridgeSrc.includes('clearPopupAds?: () => Promise<number>'));
+  assert.ok(embedSrc.includes('data-testid="netmirror-clear-popup-ads"') && embedSrc.includes('Clear Popup Ads'));
+  assert.ok(embedSrc.includes('media.readyState >= 1'), 'Duration seek must wait until video metadata reaches readyState >= 1');
 });

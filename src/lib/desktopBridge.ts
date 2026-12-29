@@ -1,4 +1,4 @@
-export const NETMIRROR_EXTERNAL_URL = 'https://netmirror.mov/';
+export const NETMIRROR_EXTERNAL_URL = 'https://netmirror.show/';
 export const DEFAULT_DESKTOP_DOWNLOAD_URL =
   'https://github.com/movbeeofficial/movbee/releases/latest/download/Movbee-Desktop-Setup.exe';
 export const DEFAULT_MOBILE_DOWNLOAD_URL =
@@ -26,6 +26,7 @@ export interface DesktopNetMirrorState {
   errorCode?: number;
   errorDescription?: string;
   lastPopupUrl?: string;
+  popupCount?: number;
 }
 
 export interface DesktopHandoffCreateResponse {
@@ -133,6 +134,7 @@ export interface MovbeeDesktopBridge {
     rescanExtension?: () => Promise<DesktopExtensionStatus>;
     selectExtensionFolder?: () => Promise<DesktopExtensionStatus>;
     getState?: () => Promise<DesktopNetMirrorState | null>;
+    clearPopupAds?: () => Promise<number>;
     toggleFullscreen?: () => Promise<boolean>;
     openExternal: (url?: string) => Promise<boolean>;
     onStateChange: (listener: (state: DesktopNetMirrorState) => void) => () => void;

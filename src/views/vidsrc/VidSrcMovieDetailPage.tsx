@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { AlertCircle, ArrowLeft, Film, Play, Settings, Star } from 'lucide-react';
 import { useAppSettings } from '../../context/SettingsContext';
+import { api, getToken } from '../../services/api';
+import { buildTmdbImageUrl } from '../../utils/onlineMoviesHelpers';
 import { buildMovieProgressKey, getSavedProgressSeconds } from '../../lib/progress';
 import {
   sanitizeTmdbPosterUrl,
@@ -15,6 +17,7 @@ export const VidSrcMovieDetailPage: React.FC = () => {
   const { t } = useAppSettings();
 
   const [info, setInfo] = useState<VidSrcMovieInfo | null>(null);
+  const [tmdbOverview, setTmdbOverview] = useState<string | null>(null);
   const [notFound, setNotFound] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -31,21 +34,42 @@ export const VidSrcMovieDetailPage: React.FC = () => {
     setLoading(true);
     setNotFound(false);
     setError(null);
+    setTmdbOverview(null);
 
-    vidsrcProvider
-      .getMovieInfo(cleanId)
-      .then((res) => {
+    const isNumericTmdb = /^\d+$/.test(cleanId);
+    const tmdbPromise =
+      getToken() && isNumericTmdb
+        ? api.getOnlineMovieDetails(Number(cleanId)).catch(() => null)
+        : Promise.resolve(null);
+
+    Promise.all([vidsrcProvider.getMovieInfo(cleanId).catch(() => null), tmdbPromise])
+      .then(([res, tmdbRes]) => {
         if (cancelled) return;
-        if (!res) {
-          setInfo(null);
-          setNotFound(true);
-        } else {
-          setInfo(res);
-          setNotFound(false);
+        if (tmdbRes?.overview) {
+          setTmdbOverview(tmdbRes.overview);
         }
-      })
-      .catch(() => {
-        if (!cancelled) {
+        if (res) {
+          const fallbackPoster = buildTmdbImageUrl(tmdbRes?.posterPath, 'w500');
+          setInfo({
+            ...res,
+            poster: res.poster || fallbackPoster,
+            year: res.year ?? (tmdbRes?.releaseYear ? Number(tmdbRes.releaseYear) : null),
+            imdb_rating: res.imdb_rating ?? tmdbRes?.voteAverage ?? null,
+          });
+          setNotFound(false);
+        } else if (tmdbRes) {
+          setInfo({
+            status_code: 200,
+            type: 'movie',
+            imdb_id: null,
+            tmdb_id: String(tmdbRes.tmdbId),
+            title: tmdbRes.title,
+            year: tmdbRes.releaseYear ? Number(tmdbRes.releaseYear) : null,
+            imdb_rating: tmdbRes.voteAverage ?? null,
+            poster: buildTmdbImageUrl(tmdbRes.posterPath, 'w500'),
+          });
+          setNotFound(false);
+        } else {
           setInfo(null);
           setNotFound(true);
           setError(t.common.notAvailableDescription);
@@ -143,6 +167,12 @@ export const VidSrcMovieDetailPage: React.FC = () => {
               <h1 className="text-2xl sm:text-3xl font-bold text-[var(--mb-text-primary)]">
                 {info.title}
               </h1>
+
+              {tmdbOverview && (
+                <p className="text-sm text-[var(--mb-text-secondary)] leading-relaxed max-w-2xl">
+                  {tmdbOverview}
+                </p>
+              )}
 
               <div className="flex flex-wrap items-center gap-3 pt-2">
                 <Link

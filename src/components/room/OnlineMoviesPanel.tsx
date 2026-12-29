@@ -207,20 +207,75 @@ export const OnlineMoviesPanel: React.FC<OnlineMoviesPanelProps> = ({
   const [isSelectingPlayback, setIsSelectingPlayback] = useState<boolean>(false);
   const isDesktop = isMovbeeDesktopApp();
   const [selectedServer, setSelectedServer] = useState<'server1' | 'server2'>(() => {
-    if (isDesktop) return 'server2';
     const initial = resolveInitialServerSelection(
       typeof window !== 'undefined' ? window.location.search : ''
     );
-    if (initial === 'server2') return 'server2';
-    if (netmirrorSync?.url && !onlineMovieSync?.tmdbId) return 'server2';
+    if (initial === 'server2') {
+      if (
+        isDesktop &&
+        onlineMovieSync?.tmdbId &&
+        (!netmirrorSync?.url ||
+          (onlineMovieSync.updatedAtMs || 0) > (netmirrorSync?.updatedAtMs || 0))
+      ) {
+        return 'server1';
+      }
+      return 'server2';
+    }
+    if (onlineMovieSync?.tmdbId) {
+      if (
+        netmirrorSync?.url &&
+        (netmirrorSync.updatedAtMs || 0) > (onlineMovieSync.updatedAtMs || 0)
+      ) {
+        return 'server2';
+      }
+      return 'server1';
+    }
+    if (isDesktop || netmirrorSync?.url) return 'server2';
     return 'server1';
   });
   const location = useLocation();
   useEffect(() => {
-    if (isDesktop || resolveInitialServerSelection(location.search) === 'server2') {
+    if (resolveInitialServerSelection(location.search) === 'server2' && !onlineMovieSync?.tmdbId) {
+      setSelectedServer('server2');
+    } else if (isDesktop && !onlineMovieSync?.tmdbId) {
       setSelectedServer('server2');
     }
-  }, [isDesktop, location.search]);
+  }, [isDesktop, location.search, onlineMovieSync?.tmdbId]);
+
+  const movieTriggerKey = onlineMovieSync?.tmdbId
+    ? `${onlineMovieSync.mediaType}:${onlineMovieSync.tmdbId}:${onlineMovieSync.seasonNumber ?? 0}:${onlineMovieSync.episodeNumber ?? 0}:${onlineMovieSync.revision}`
+    : '';
+  const lastMovieTriggerRef = useRef<string>(movieTriggerKey);
+  useEffect(() => {
+    if (!onlineMovieSync?.tmdbId) {
+      lastMovieTriggerRef.current = '';
+      if (isDesktop) {
+        setSelectedServer('server2');
+      }
+      return;
+    }
+    const isExplicitMovieEvent =
+      lastSignalAction === 'MOVIE_LOAD' ||
+      lastSignalAction === 'MOVIE_PLAY' ||
+      lastSignalAction === 'MOVIE_SEEK';
+    const movieChanged = movieTriggerKey !== lastMovieTriggerRef.current;
+    if (movieChanged || isExplicitMovieEvent) {
+      lastMovieTriggerRef.current = movieTriggerKey;
+      const movieUpdatedAt = Number(onlineMovieSync.updatedAtMs || 0);
+      const nmUpdatedAt = Number(netmirrorSync?.updatedAtMs || 0);
+      if (!netmirrorSync?.url || movieUpdatedAt >= nmUpdatedAt || isExplicitMovieEvent) {
+        setSelectedServer('server1');
+      }
+    }
+  }, [
+    isDesktop,
+    movieTriggerKey,
+    lastSignalAction,
+    onlineMovieSync?.tmdbId,
+    onlineMovieSync?.updatedAtMs,
+    netmirrorSync?.url,
+    netmirrorSync?.updatedAtMs,
+  ]);
   const lastNetMirrorNavRevRef = useRef<number>(netmirrorSync?.revision ?? 0);
   useEffect(() => {
     const nextRev = netmirrorSync?.revision ?? 0;
@@ -1183,24 +1238,439 @@ export const OnlineMoviesPanel: React.FC<OnlineMoviesPanelProps> = ({
     activeSeasonEpisodes.indexOf(onlineMovieSync.episodeNumber) >= 0 &&
     activeSeasonEpisodes.indexOf(onlineMovieSync.episodeNumber) < activeSeasonEpisodes.length - 1;
 
+  const renderActiveMoviePlayerSection = (desktopAppMode: boolean) => {
+    if (!onlineMovieSync) return null;
+    const hideExpandControls = desktopAppMode;
+    return (
+      <section
+        aria-label="Room Online Movie Player"
+        data-testid="online-movie-player-area"
+        className="border-b border-[var(--mb-border-subtle)] bg-[var(--mb-bg-elevated)]"
+      >
+        <div className="p-3 sm:px-4 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--mb-border-subtle)]">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <h3 className="text-sm font-semibold text-[var(--mb-text-primary)] truncate">
+              {onlineMovieSync.title}
+              {onlineMovieSync.mediaType === 'tv' &&
+                onlineMovieSync.seasonNumber != null &&
+                onlineMovieSync.episodeNumber != null && (
+                  <span className="ml-1.5 text-xs font-normal text-[var(--mb-text-muted)]">
+                    S{onlineMovieSync.seasonNumber} · E{onlineMovieSync.episodeNumber}
+                    {onlineMovieSync.episodeTitle ? ` · ${onlineMovieSync.episodeTitle}` : ''}
+                  </span>
+                )}
+            </h3>
+            <StatusBadge tone={getPlaybackBadgeInfo(onlineMovieSync).tone}>
+              {getPlaybackBadgeInfo(onlineMovieSync).label}
+            </StatusBadge>
+            {onlineMovieSync.playbackTransport === 'youtube_iframe' && (
+              <span data-testid="online-movie-sync-status" className="inline-flex">
+                <StatusBadge
+                  tone={ytError ? 'danger' : ytBuffering ? 'warning' : Math.abs(driftMs) <= 650 ? 'success' : 'warning'}
+                >
+                  {ytError
+                    ? 'Player Error'
+                    : ytBuffering
+                      ? 'Buffering'
+                      : !ytPlaying
+                        ? 'Paused · Synced'
+                        : Math.abs(driftMs) <= 650
+                          ? 'Synced'
+                          : `Aligning (${(Math.abs(driftMs) / 1000).toFixed(1)}s)`}
+                </StatusBadge>
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Live Room Member Watching Indicator */}
+            <div
+              data-testid="room-watching-indicator"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--mb-bg-surface)] border border-[var(--mb-border-subtle)] text-xs text-[var(--mb-text-secondary)]"
+            >
+              <Users className="w-3.5 h-3.5 text-emerald-500 shrink-0" aria-hidden="true" />
+              <span>{onlineWatchers.length} watching</span>
+              <span className="inline-flex items-center -space-x-1.5 pl-1">
+                {onlineWatchers.slice(0, 4).map((member) => (
+                  <UserAvatar
+                    key={member.username}
+                    username={member.fullName || member.username}
+                    size="sm"
+                  />
+                ))}
+              </span>
+            </div>
+
+            {!hideExpandControls && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setShowPlayerExpanded((v) => !v)}
+              >
+                {showPlayerExpanded ? 'Hide Player' : 'Show Player'}
+              </Button>
+            )}
+            {!isRoomAdmin && onlineMovieSync.syncSupported && (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                icon={<RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />}
+                onClick={() => {
+                  onRequestRoomSync();
+                  if (
+                    onlineMovieSync.playbackTransport === 'youtube_iframe' &&
+                    ytPlayerRef.current &&
+                    ytReadyRef.current
+                  ) {
+                    applyTargetToYtPlayer(ytPlayerRef.current, onlineMovieSync, true);
+                  }
+                }}
+              >
+                Re-sync
+              </Button>
+            )}
+            {isRoomAdmin && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                loading={isClearingSelection}
+                icon={<Trash2 className="w-3.5 h-3.5" aria-hidden="true" />}
+                onClick={handleClearSelection}
+              >
+                Close Player
+              </Button>
+            )}
+          </div>
+        </div>
+
+        {(desktopAppMode || showPlayerExpanded) && (
+          <div className="p-3 sm:p-4 space-y-3">
+            {/* Server Selection Tabs */}
+            <div className="flex gap-2 mb-3">
+              <Button
+                type="button"
+                size="sm"
+                variant={selectedServer === 'server1' ? 'primary' : 'secondary'}
+                onClick={() => setSelectedServer('server1')}
+                className="flex-1"
+                data-testid={desktopAppMode ? 'desktop-room-server1' : undefined}
+              >
+                Server 1 – VidSrc
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant={selectedServer === 'server2' ? 'primary' : 'secondary'}
+                onClick={() => setSelectedServer('server2')}
+                className="flex-1"
+                data-testid={desktopAppMode ? 'desktop-room-server2' : undefined}
+              >
+                Server 2 (full site)
+              </Button>
+            </div>
+
+            {ytAutoplayMuted && (
+              <AlertBanner tone="info" title="Muted for Browser Autoplay">
+                Browser autoplay policy muted playback initially.{' '}
+                <button
+                  type="button"
+                  onClick={handleToggleYtMute}
+                  className="underline font-semibold ml-1 text-[var(--mb-text-primary)] cursor-pointer"
+                >
+                  Click to unmute
+                </button>
+              </AlertBanner>
+            )}
+
+            {onlineMovieSync.playbackTransport === 'youtube_iframe' && onlineMovieSync.youtubeVideoId ? (
+              ytError ? (
+                <EmptyState
+                  icon={<Film className="w-7 h-7" />}
+                  title="Trailer Embed Blocked"
+                  description={ytError}
+                  action={
+                    onlineMovieSync.mediaUrl ? (
+                      <Button
+                        type="button"
+                        variant="primary"
+                        icon={<ExternalLink className="w-4 h-4" aria-hidden="true" />}
+                        onClick={() => openExternalWebsiteSafely(onlineMovieSync.mediaUrl)}
+                      >
+                        Open on YouTube
+                      </Button>
+                    ) : undefined
+                  }
+                />
+              ) : (
+                <div className="rounded-xl overflow-hidden border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)]">
+                  <div className="relative aspect-video max-h-[440px] bg-black">
+                    <div ref={ytHostRef} className="w-full h-full" />
+                  </div>
+                  <div className="p-2.5 sm:px-3 bg-[var(--mb-bg-surface)] border-t border-[var(--mb-border-subtle)] flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-mono tabular-nums text-[var(--mb-text-secondary)]">
+                        {formatYouTubeClock(ytTime)} / {formatYouTubeClock(ytDuration)}
+                      </span>
+                      {isRoomAdmin && (
+                        <>
+                          <Button
+                            type="button"
+                            variant="primary"
+                            size="sm"
+                            disabled={!ytReady}
+                            icon={
+                              ytPlaying ? (
+                                <Pause className="w-3.5 h-3.5" aria-hidden="true" />
+                              ) : (
+                                <Play className="w-3.5 h-3.5" aria-hidden="true" />
+                              )
+                            }
+                            onClick={handleMovieYtTogglePlay}
+                          >
+                            {ytPlaying ? 'Pause' : 'Play'}
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            disabled={!ytReady}
+                            icon={<RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />}
+                            onClick={() => handleMovieYtSeek(ytTime - 10)}
+                          >
+                            -10s
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            disabled={!ytReady}
+                            icon={<RotateCw className="w-3.5 h-3.5" aria-hidden="true" />}
+                            onClick={() => handleMovieYtSeek(ytTime + 10)}
+                          >
+                            +10s
+                          </Button>
+                        </>
+                      )}
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        disabled={!ytReady}
+                        icon={
+                          ytMuted ? (
+                            <VolumeX className="w-4 h-4" aria-hidden="true" />
+                          ) : (
+                            <Volume2 className="w-4 h-4" aria-hidden="true" />
+                          )
+                        }
+                        onClick={handleToggleYtMute}
+                      >
+                        {ytMuted ? 'Unmute' : 'Mute'}
+                      </Button>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {isRoomAdmin && onlineMovieSync.mediaType === 'tv' && (
+                        <>
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            disabled={!canStepPrev || isSelectingPlayback}
+                            icon={<SkipBack className="w-3.5 h-3.5" aria-hidden="true" />}
+                            onClick={() => handleEpisodeStep(-1)}
+                          >
+                            Prev Ep
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            disabled={!canStepNext || isSelectingPlayback}
+                            icon={<SkipForward className="w-3.5 h-3.5" aria-hidden="true" />}
+                            onClick={() => handleEpisodeStep(1)}
+                          >
+                            Next Episode
+                          </Button>
+                        </>
+                      )}
+                      <span className="text-[11px] font-mono text-[var(--mb-text-muted)]">
+                        By {onlineMovieSync.updatedBy || 'Admin'} · Rev #{onlineMovieSync.revision}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )
+            ) : onlineMovieSync.playbackTransport === 'html5_video' && onlineMovieSync.mediaUrl ? (
+              <VideoPlayer
+                key={`${onlineMovieSync.mediaType}-${onlineMovieSync.tmdbId}-${onlineMovieSync.seasonNumber ?? 0}-${onlineMovieSync.episodeNumber ?? 0}-${onlineMovieSync.providerId}-${onlineMovieSync.revision}`}
+                videoUrl={onlineMovieSync.mediaUrl}
+                fallbackUrls={onlineMovieSync.fallbackUrls}
+                adaptiveSupported={
+                  onlineMovieSync.providerId === 'netmirror_hls' ||
+                  /\.m3u8(?:$|\?)/i.test(onlineMovieSync.mediaUrl)
+                }
+                adaptiveManifestType={
+                  onlineMovieSync.providerId === 'netmirror_hls' ||
+                  /\.m3u8(?:$|\?)/i.test(onlineMovieSync.mediaUrl)
+                    ? 'hls'
+                    : null
+                }
+                videoSource="remote"
+                isAdmin={isRoomAdmin}
+                isHeartbeatEmitter={isRoomAdmin}
+                clockOffsetMs={clockOffsetMs}
+                currentUsername={currentUsername}
+                syncState={{
+                  action:
+                    onlineMovieSync.lastAction === 'MOVIE_PLAY'
+                      ? 'PLAY'
+                      : onlineMovieSync.lastAction === 'MOVIE_PAUSE'
+                        ? 'PAUSE'
+                        : onlineMovieSync.lastAction === 'MOVIE_SEEK'
+                          ? 'SEEK'
+                          : onlineMovieSync.lastAction === 'MOVIE_HEARTBEAT'
+                            ? 'TIME_HEARTBEAT'
+                            : 'SYNC_STATE',
+                  playing: onlineMovieSync.playing,
+                  currentTime: onlineMovieSync.currentTime,
+                  duration: onlineMovieSync.duration || undefined,
+                  playbackRate: onlineMovieSync.playbackRate || 1,
+                  updatedAt: onlineMovieSync.updatedAtMs || Date.now(),
+                  syncSeq: onlineMovieSync.syncSeq,
+                  playbackRevision: onlineMovieSync.revision,
+                  operationId: onlineMovieSync.operationId ?? null,
+                  sender: onlineMovieSync.updatedBy ?? undefined,
+                }}
+                onPlaybackChange={(action, time, extra) => {
+                  if (!isRoomAdmin) return;
+                  const mapped =
+                    action === 'PLAY'
+                      ? 'MOVIE_PLAY'
+                      : action === 'PAUSE'
+                        ? 'MOVIE_PAUSE'
+                        : action === 'SEEK'
+                          ? 'MOVIE_SEEK'
+                          : action === 'TIME_HEARTBEAT'
+                            ? 'MOVIE_HEARTBEAT'
+                            : null;
+                  if (!mapped) return;
+                  onSendOnlineMovieSync({
+                    action: mapped,
+                    currentTime: time,
+                    playing: extra?.playing,
+                    playbackRate: extra?.playbackRate,
+                    duration: extra?.duration,
+                    revision: onlineMovieSync.revision,
+                    operationId: extra?.operationId || makeMovieOpId('mv_html5'),
+                  });
+                }}
+              />
+            ) : onlineMovieSync.playbackTransport === 'verified_iframe' &&
+              sanitizeSafeExternalHref(onlineMovieSync.mediaUrl) ? (
+              <div className="space-y-2">
+                {!onlineMovieSync.syncSupported && (
+                  <AlertBanner tone="info" title="Embed-Only Provider (No Synchronized Play/Pause SDK)">
+                    Title selection stays synchronized for everyone. Play, pause, and timeline controls remain local inside the provider frame.
+                  </AlertBanner>
+                )}
+                {selectedServer === 'server1' &&
+                (onlineMovieSync.providerId === 'vidsrc' ||
+                  isProviderUrlForBase(sanitizeSafeExternalHref(onlineMovieSync.mediaUrl))) ? (
+                  <VidSrcPlayer
+                    key={`${onlineMovieSync.mediaType}-${onlineMovieSync.tmdbId}-${onlineMovieSync.seasonNumber ?? 0}-${onlineMovieSync.episodeNumber ?? 0}-${onlineMovieSync.providerId}-${onlineMovieSync.revision}`}
+                    mode={onlineMovieSync.mediaType === 'tv' ? 'tv' : 'movie'}
+                    mediaId={String(onlineMovieSync.tmdbId)}
+                    title={onlineMovieSync.title}
+                    season={onlineMovieSync.seasonNumber ?? 1}
+                    episode={onlineMovieSync.episodeNumber ?? 1}
+                    tvSeasons={
+                      tvDetails?.tmdbId === onlineMovieSync.tmdbId && Array.isArray(tvDetails.seasons)
+                        ? tvDetails.seasons.map((s) => ({
+                            season: s.seasonNumber,
+                            episodes: s.episodeCount,
+                            first_episode: 1,
+                            last_episode: s.episodeCount,
+                          }))
+                        : undefined
+                    }
+                    roomSync={{
+                      syncState: onlineMovieSync,
+                      lastSignalAction,
+                      clockOffsetMs,
+                      currentUsername,
+                      isController: isRoomAdmin,
+                      waitStatus: onlineMovieWaitStatus,
+                      onSendSync: onSendOnlineMovieSync,
+                      onReportReadiness: onSendOnlineMovieReadiness,
+                      onRequestRoomSync,
+                    }}
+                  />
+                ) : selectedServer === 'server2' ? (
+                  <NetMirrorEmbedView
+                    key={`netmirror-${onlineMovieSync.mediaType}-${onlineMovieSync.tmdbId}-${onlineMovieSync.seasonNumber ?? 0}-${onlineMovieSync.episodeNumber ?? 0}`}
+                    roomCode={roomCode}
+                    occluded={Boolean(detailTarget)}
+                    roomSync={netmirrorRoomSyncProp}
+                    onSwitchToServer1={() => setSelectedServer('server1')}
+                  />
+                ) : (
+                  <iframe
+                    key={`${onlineMovieSync.mediaType}-${onlineMovieSync.tmdbId}-${onlineMovieSync.seasonNumber ?? 0}-${onlineMovieSync.episodeNumber ?? 0}-${onlineMovieSync.providerId}-${onlineMovieSync.revision}`}
+                    src={
+                      sanitizeSafeExternalHref(onlineMovieSync.mediaUrl)
+                        ? embedProxyUrl(sanitizeSafeExternalHref(onlineMovieSync.mediaUrl)!)
+                        : undefined
+                    }
+                    title={onlineMovieSync.title}
+                    allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
+                    referrerPolicy="strict-origin-when-cross-origin"
+                    allowFullScreen
+                    className="w-full aspect-video max-h-[440px] rounded-xl border border-[var(--mb-border-subtle)] bg-black"
+                  />
+                )}
+              </div>
+            ) : (
+              <EmptyState
+                icon={<ShieldAlert className="w-6 h-6" />}
+                title="Playback Source Unavailable"
+                description="The selected provider cannot play in this room."
+              />
+            )}
+          </div>
+        )}
+      </section>
+    );
+  };
+
   if (isDesktop) {
     return (
       <section
         aria-label="Room Online Movies Server 2"
         data-testid="online-movies-panel"
-        className="flex flex-col rounded-2xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] overflow-x-hidden"
+        className="flex flex-col rounded-2xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] overflow-x-clip min-w-0"
       >
-        <div
-          aria-label="Server 2 NetMirror Full Site"
-          data-testid="room-netmirror-panel"
-          className="p-3 sm:p-4 bg-[var(--mb-bg-elevated)]"
-        >
-          <NetMirrorEmbedView
-            roomCode={roomCode}
-            occluded={Boolean(detailTarget)}
-            roomSync={netmirrorRoomSyncProp}
-          />
-        </div>
+        {selectedServer === 'server1' && onlineMovieSync?.tmdbId ? (
+          renderActiveMoviePlayerSection(true)
+        ) : (
+          <div
+            aria-label="Server 2 NetMirror Full Site"
+            data-testid="room-netmirror-panel"
+            className="p-3 sm:p-4 bg-[var(--mb-bg-elevated)]"
+          >
+            <NetMirrorEmbedView
+              roomCode={roomCode}
+              occluded={Boolean(detailTarget)}
+              roomSync={netmirrorRoomSyncProp}
+              onSwitchToServer1={
+                onlineMovieSync?.tmdbId ? () => setSelectedServer('server1') : undefined
+              }
+            />
+          </div>
+        )}
       </section>
     );
   }
@@ -1209,7 +1679,7 @@ export const OnlineMoviesPanel: React.FC<OnlineMoviesPanelProps> = ({
     <section
       aria-label="Online Movies Workspace"
       data-testid="online-movies-panel"
-      className="flex flex-col rounded-2xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] overflow-x-hidden"
+      className="flex flex-col rounded-2xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] overflow-x-clip min-w-0"
     >
       {/* Top Cinema Navigation + Search */}
       <header className="p-3 sm:p-4 border-b border-[var(--mb-border-subtle)] bg-[var(--mb-bg-elevated)] space-y-3">
@@ -1262,7 +1732,7 @@ export const OnlineMoviesPanel: React.FC<OnlineMoviesPanelProps> = ({
         </div>
 
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div className="max-w-full overflow-x-auto">
+          <div className="max-w-full overflow-x-auto overflow-y-hidden">
             <TabList
               aria-label="Online Movies Navigation"
               role="tablist"
@@ -1395,405 +1865,7 @@ export const OnlineMoviesPanel: React.FC<OnlineMoviesPanelProps> = ({
         )}
 
       {/* Active Player Area + Room Member Watching Indicator */}
-      {onlineMovieSync && (
-        <section
-          aria-label="Room Online Movie Player"
-          data-testid="online-movie-player-area"
-          className="border-b border-[var(--mb-border-subtle)] bg-[var(--mb-bg-elevated)]"
-        >
-          <div className="p-3 sm:px-4 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--mb-border-subtle)]">
-            <div className="flex flex-wrap items-center gap-2 min-w-0">
-              <h3 className="text-sm font-semibold text-[var(--mb-text-primary)] truncate">
-                {onlineMovieSync.title}
-                {onlineMovieSync.mediaType === 'tv' &&
-                  onlineMovieSync.seasonNumber != null &&
-                  onlineMovieSync.episodeNumber != null && (
-                    <span className="ml-1.5 text-xs font-normal text-[var(--mb-text-muted)]">
-                      S{onlineMovieSync.seasonNumber} · E{onlineMovieSync.episodeNumber}
-                      {onlineMovieSync.episodeTitle ? ` · ${onlineMovieSync.episodeTitle}` : ''}
-                    </span>
-                  )}
-              </h3>
-              <StatusBadge tone={getPlaybackBadgeInfo(onlineMovieSync).tone}>
-                {getPlaybackBadgeInfo(onlineMovieSync).label}
-              </StatusBadge>
-              {onlineMovieSync.playbackTransport === 'youtube_iframe' && (
-                <span data-testid="online-movie-sync-status" className="inline-flex">
-                  <StatusBadge
-                    tone={ytError ? 'danger' : ytBuffering ? 'warning' : Math.abs(driftMs) <= 650 ? 'success' : 'warning'}
-                  >
-                    {ytError
-                      ? 'Player Error'
-                      : ytBuffering
-                        ? 'Buffering'
-                        : !ytPlaying
-                          ? 'Paused · Synced'
-                          : Math.abs(driftMs) <= 650
-                            ? 'Synced'
-                            : `Aligning (${(Math.abs(driftMs) / 1000).toFixed(1)}s)`}
-                  </StatusBadge>
-                </span>
-              )}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              {/* Live Room Member Watching Indicator */}
-              <div
-                data-testid="room-watching-indicator"
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--mb-bg-surface)] border border-[var(--mb-border-subtle)] text-xs text-[var(--mb-text-secondary)]"
-              >
-                <Users className="w-3.5 h-3.5 text-emerald-500 shrink-0" aria-hidden="true" />
-                <span>{onlineWatchers.length} watching</span>
-                <span className="inline-flex items-center -space-x-1.5 pl-1">
-                  {onlineWatchers.slice(0, 4).map((member) => (
-                    <UserAvatar
-                      key={member.username}
-                      username={member.fullName || member.username}
-                      size="sm"
-                    />
-                  ))}
-                </span>
-              </div>
-
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => setShowPlayerExpanded((v) => !v)}
-              >
-                {showPlayerExpanded ? 'Hide Player' : 'Show Player'}
-              </Button>
-              {!isRoomAdmin && onlineMovieSync.syncSupported && (
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  icon={<RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />}
-                  onClick={() => {
-                    onRequestRoomSync();
-                    if (
-                      onlineMovieSync.playbackTransport === 'youtube_iframe' &&
-                      ytPlayerRef.current &&
-                      ytReadyRef.current
-                    ) {
-                      applyTargetToYtPlayer(ytPlayerRef.current, onlineMovieSync, true);
-                    }
-                  }}
-                >
-                  Re-sync
-                </Button>
-              )}
-              {isRoomAdmin && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  loading={isClearingSelection}
-                  icon={<Trash2 className="w-3.5 h-3.5" aria-hidden="true" />}
-                  onClick={handleClearSelection}
-                >
-                  Close Player
-                </Button>
-              )}
-            </div>
-          </div>
-
-          {showPlayerExpanded && (
-            <div className="p-3 sm:p-4 space-y-3">
-              {/* Server Selection Tabs */}
-              <div className="flex gap-2 mb-3">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={selectedServer === 'server1' ? 'primary' : 'secondary'}
-                  onClick={() => setSelectedServer('server1')}
-                  className="flex-1"
-                >
-                  Server 1 – VidSrc
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={selectedServer === 'server2' ? 'primary' : 'secondary'}
-                  onClick={() => setSelectedServer('server2')}
-                  className="flex-1"
-                >
-                  Server 2 (full site)
-                </Button>
-              </div>
-
-              {ytAutoplayMuted && (
-                <AlertBanner tone="info" title="Muted for Browser Autoplay">
-                  Browser autoplay policy muted playback initially.{' '}
-                  <button
-                    type="button"
-                    onClick={handleToggleYtMute}
-                    className="underline font-semibold ml-1 text-[var(--mb-text-primary)] cursor-pointer"
-                  >
-                    Click to unmute
-                  </button>
-                </AlertBanner>
-              )}
-
-              {onlineMovieSync.playbackTransport === 'youtube_iframe' && onlineMovieSync.youtubeVideoId ? (
-                ytError ? (
-                  <EmptyState
-                    icon={<Film className="w-7 h-7" />}
-                    title="Trailer Embed Blocked"
-                    description={ytError}
-                    action={
-                      onlineMovieSync.mediaUrl ? (
-                        <Button
-                          type="button"
-                          variant="primary"
-                          icon={<ExternalLink className="w-4 h-4" aria-hidden="true" />}
-                          onClick={() => openExternalWebsiteSafely(onlineMovieSync.mediaUrl)}
-                        >
-                          Open on YouTube
-                        </Button>
-                      ) : undefined
-                    }
-                  />
-                ) : (
-                  <div className="rounded-xl overflow-hidden border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)]">
-                    <div className="relative aspect-video max-h-[440px] bg-black">
-                      <div ref={ytHostRef} className="w-full h-full" />
-                    </div>
-                    <div className="p-2.5 sm:px-3 bg-[var(--mb-bg-surface)] border-t border-[var(--mb-border-subtle)] flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-xs font-mono tabular-nums text-[var(--mb-text-secondary)]">
-                          {formatYouTubeClock(ytTime)} / {formatYouTubeClock(ytDuration)}
-                        </span>
-                        {isRoomAdmin && (
-                          <>
-                            <Button
-                              type="button"
-                              variant="primary"
-                              size="sm"
-                              disabled={!ytReady}
-                              icon={
-                                ytPlaying ? (
-                                  <Pause className="w-3.5 h-3.5" aria-hidden="true" />
-                                ) : (
-                                  <Play className="w-3.5 h-3.5" aria-hidden="true" />
-                                )
-                              }
-                              onClick={handleMovieYtTogglePlay}
-                            >
-                              {ytPlaying ? 'Pause' : 'Play'}
-                            </Button>
-                            <Button
-                              type="button"
-                              variant="secondary"
-                              size="sm"
-                              disabled={!ytReady}
-                              icon={<RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />}
-                              onClick={() => handleMovieYtSeek(ytTime - 10)}
-                            >
-                              -10s
-                            </Button>
-                            <Button
-                              type="button"
-                              variant="secondary"
-                              size="sm"
-                              disabled={!ytReady}
-                              icon={<RotateCw className="w-3.5 h-3.5" aria-hidden="true" />}
-                              onClick={() => handleMovieYtSeek(ytTime + 10)}
-                            >
-                              +10s
-                            </Button>
-                          </>
-                        )}
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          disabled={!ytReady}
-                          icon={
-                            ytMuted ? (
-                              <VolumeX className="w-4 h-4" aria-hidden="true" />
-                            ) : (
-                              <Volume2 className="w-4 h-4" aria-hidden="true" />
-                            )
-                          }
-                          onClick={handleToggleYtMute}
-                        >
-                          {ytMuted ? 'Unmute' : 'Mute'}
-                        </Button>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2">
-                        {isRoomAdmin && onlineMovieSync.mediaType === 'tv' && (
-                          <>
-                            <Button
-                              type="button"
-                              variant="secondary"
-                              size="sm"
-                              disabled={!canStepPrev || isSelectingPlayback}
-                              icon={<SkipBack className="w-3.5 h-3.5" aria-hidden="true" />}
-                              onClick={() => handleEpisodeStep(-1)}
-                            >
-                              Prev Ep
-                            </Button>
-                            <Button
-                              type="button"
-                              variant="secondary"
-                              size="sm"
-                              disabled={!canStepNext || isSelectingPlayback}
-                              icon={<SkipForward className="w-3.5 h-3.5" aria-hidden="true" />}
-                              onClick={() => handleEpisodeStep(1)}
-                            >
-                              Next Episode
-                            </Button>
-                          </>
-                        )}
-                        <span className="text-[11px] font-mono text-[var(--mb-text-muted)]">
-                          By {onlineMovieSync.updatedBy || 'Admin'} · Rev #{onlineMovieSync.revision}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                )
-              ) : onlineMovieSync.playbackTransport === 'html5_video' && onlineMovieSync.mediaUrl ? (
-                <VideoPlayer
-                  key={`${onlineMovieSync.mediaType}-${onlineMovieSync.tmdbId}-${onlineMovieSync.seasonNumber ?? 0}-${onlineMovieSync.episodeNumber ?? 0}-${onlineMovieSync.providerId}-${onlineMovieSync.revision}`}
-                  videoUrl={onlineMovieSync.mediaUrl}
-                  fallbackUrls={onlineMovieSync.fallbackUrls}
-                  adaptiveSupported={
-                    onlineMovieSync.providerId === 'netmirror_hls' ||
-                    /\.m3u8(?:$|\?)/i.test(onlineMovieSync.mediaUrl)
-                  }
-                  adaptiveManifestType={
-                    onlineMovieSync.providerId === 'netmirror_hls' ||
-                    /\.m3u8(?:$|\?)/i.test(onlineMovieSync.mediaUrl)
-                      ? 'hls'
-                      : null
-                  }
-                  videoSource="remote"
-                  isAdmin={isRoomAdmin}
-                  isHeartbeatEmitter={isRoomAdmin}
-                  clockOffsetMs={clockOffsetMs}
-                  currentUsername={currentUsername}
-                  syncState={{
-                    action:
-                      onlineMovieSync.lastAction === 'MOVIE_PLAY'
-                        ? 'PLAY'
-                        : onlineMovieSync.lastAction === 'MOVIE_PAUSE'
-                          ? 'PAUSE'
-                          : onlineMovieSync.lastAction === 'MOVIE_SEEK'
-                            ? 'SEEK'
-                            : onlineMovieSync.lastAction === 'MOVIE_HEARTBEAT'
-                              ? 'TIME_HEARTBEAT'
-                              : 'SYNC_STATE',
-                    playing: onlineMovieSync.playing,
-                    currentTime: onlineMovieSync.currentTime,
-                    duration: onlineMovieSync.duration || undefined,
-                    playbackRate: onlineMovieSync.playbackRate || 1,
-                    updatedAt: onlineMovieSync.updatedAtMs || Date.now(),
-                    syncSeq: onlineMovieSync.syncSeq,
-                    playbackRevision: onlineMovieSync.revision,
-                    operationId: onlineMovieSync.operationId ?? null,
-                    sender: onlineMovieSync.updatedBy ?? undefined,
-                  }}
-                  onPlaybackChange={(action, time, extra) => {
-                    if (!isRoomAdmin) return;
-                    const mapped =
-                      action === 'PLAY'
-                        ? 'MOVIE_PLAY'
-                        : action === 'PAUSE'
-                          ? 'MOVIE_PAUSE'
-                          : action === 'SEEK'
-                            ? 'MOVIE_SEEK'
-                            : action === 'TIME_HEARTBEAT'
-                              ? 'MOVIE_HEARTBEAT'
-                              : null;
-                    if (!mapped) return;
-                    onSendOnlineMovieSync({
-                      action: mapped,
-                      currentTime: time,
-                      playing: extra?.playing,
-                      playbackRate: extra?.playbackRate,
-                      duration: extra?.duration,
-                      revision: onlineMovieSync.revision,
-                      operationId: extra?.operationId || makeMovieOpId('mv_html5'),
-                    });
-                  }}
-                />
-              ) : onlineMovieSync.playbackTransport === 'verified_iframe' &&
-                sanitizeSafeExternalHref(onlineMovieSync.mediaUrl) ? (
-                <div className="space-y-2">
-                  {!onlineMovieSync.syncSupported && (
-                    <AlertBanner tone="info" title="Embed-Only Provider (No Synchronized Play/Pause SDK)">
-                      Title selection stays synchronized for everyone. Play, pause, and timeline controls remain local inside the provider frame.
-                    </AlertBanner>
-                  )}
-                  {selectedServer === 'server1' &&
-                  (onlineMovieSync.providerId === 'vidsrc' ||
-                    isProviderUrlForBase(sanitizeSafeExternalHref(onlineMovieSync.mediaUrl))) ? (
-                    <VidSrcPlayer
-                      key={`${onlineMovieSync.mediaType}-${onlineMovieSync.tmdbId}-${onlineMovieSync.seasonNumber ?? 0}-${onlineMovieSync.episodeNumber ?? 0}-${onlineMovieSync.providerId}-${onlineMovieSync.revision}`}
-                      mode={onlineMovieSync.mediaType === 'tv' ? 'tv' : 'movie'}
-                      mediaId={String(onlineMovieSync.tmdbId)}
-                      title={onlineMovieSync.title}
-                      season={onlineMovieSync.seasonNumber ?? 1}
-                      episode={onlineMovieSync.episodeNumber ?? 1}
-                      tvSeasons={
-                        tvDetails?.tmdbId === onlineMovieSync.tmdbId
-                          ? tvDetails.seasons.map((s) => ({
-                              season: s.seasonNumber,
-                              episodes: s.episodeCount,
-                              first_episode: 1,
-                              last_episode: s.episodeCount,
-                            }))
-                          : undefined
-                      }
-                      roomSync={{
-                        syncState: onlineMovieSync,
-                        lastSignalAction,
-                        clockOffsetMs,
-                        currentUsername,
-                        isController: isRoomAdmin,
-                        waitStatus: onlineMovieWaitStatus,
-                        onSendSync: onSendOnlineMovieSync,
-                        onReportReadiness: onSendOnlineMovieReadiness,
-                        onRequestRoomSync,
-                      }}
-                    />
-                  ) : selectedServer === 'server2' ? (
-                    <NetMirrorEmbedView
-                      key={`netmirror-${onlineMovieSync.mediaType}-${onlineMovieSync.tmdbId}-${onlineMovieSync.seasonNumber ?? 0}-${onlineMovieSync.episodeNumber ?? 0}`}
-                      roomCode={roomCode}
-                      occluded={Boolean(detailTarget)}
-                      roomSync={netmirrorRoomSyncProp}
-                      onSwitchToServer1={() => setSelectedServer('server1')}
-                    />
-                  ) : (
-                    <iframe
-                      key={`${onlineMovieSync.mediaType}-${onlineMovieSync.tmdbId}-${onlineMovieSync.seasonNumber ?? 0}-${onlineMovieSync.episodeNumber ?? 0}-${onlineMovieSync.providerId}-${onlineMovieSync.revision}`}
-                      src={
-                        sanitizeSafeExternalHref(onlineMovieSync.mediaUrl)
-                          ? embedProxyUrl(sanitizeSafeExternalHref(onlineMovieSync.mediaUrl)!)
-                          : undefined
-                      }
-                      title={onlineMovieSync.title}
-                      allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
-                      referrerPolicy="strict-origin-when-cross-origin"
-                      allowFullScreen
-                      className="w-full aspect-video max-h-[440px] rounded-xl border border-[var(--mb-border-subtle)] bg-black"
-                    />
-                  )}
-                </div>
-              ) : (
-                <EmptyState
-                  icon={<ShieldAlert className="w-6 h-6" />}
-                  title="Playback Source Unavailable"
-                  description="The selected provider cannot play in this room."
-                />
-              )}
-            </div>
-          )}
-        </section>
-      )}
+      {renderActiveMoviePlayerSection(false)}
 
       {/* Catalog Workspace Canvas */}
       <div className="flex-1 p-4 sm:p-5 space-y-6 bg-[var(--mb-bg-canvas)]">
@@ -1873,11 +1945,37 @@ export const OnlineMoviesPanel: React.FC<OnlineMoviesPanelProps> = ({
             )}
 
             {[
-              { key: 'trending', title: 'Trending Now', items: homeFeed.sections.trending },
-              { key: 'popularMovies', title: 'Popular Movies', items: homeFeed.sections.popularMovies },
-              { key: 'topRatedMovies', title: 'Top Rated Movies', items: homeFeed.sections.topRatedMovies },
-              { key: 'upcomingMovies', title: 'Upcoming & Recently Released', items: homeFeed.sections.upcomingMovies },
-              { key: 'popularTv', title: 'Popular TV Series', items: homeFeed.sections.popularTv },
+              {
+                key: 'trending',
+                title: 'Trending Now',
+                items: Array.isArray(homeFeed?.sections?.trending) ? homeFeed.sections.trending : [],
+              },
+              {
+                key: 'popularMovies',
+                title: 'Popular Movies',
+                items: Array.isArray(homeFeed?.sections?.popularMovies)
+                  ? homeFeed.sections.popularMovies
+                  : [],
+              },
+              {
+                key: 'topRatedMovies',
+                title: 'Top Rated Movies',
+                items: Array.isArray(homeFeed?.sections?.topRatedMovies)
+                  ? homeFeed.sections.topRatedMovies
+                  : [],
+              },
+              {
+                key: 'upcomingMovies',
+                title: 'Upcoming & Recently Released',
+                items: Array.isArray(homeFeed?.sections?.upcomingMovies)
+                  ? homeFeed.sections.upcomingMovies
+                  : [],
+              },
+              {
+                key: 'popularTv',
+                title: 'Popular TV Series',
+                items: Array.isArray(homeFeed?.sections?.popularTv) ? homeFeed.sections.popularTv : [],
+              },
             ].map((row) =>
               row.items.length > 0 ? (
                 <section key={row.key} className="space-y-3">
@@ -2012,14 +2110,15 @@ export const OnlineMoviesPanel: React.FC<OnlineMoviesPanelProps> = ({
                   })}
                 </div>
               )
-            ) : gridData && gridData.results.length > 0 ? (
+            ) : gridData && Array.isArray(gridData.results) && gridData.results.length > 0 ? (
               <div className="space-y-6">
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-4">
                   {gridData.results.map(renderPosterCard)}
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[var(--mb-border-subtle)]">
                   <span className="text-xs text-[var(--mb-text-muted)]">
-                    Page {gridData.page} of {gridData.totalPages} ({gridData.totalResults.toLocaleString()} results)
+                    Page {gridData.page ?? 1} of {gridData.totalPages ?? 1} (
+                    {Number(gridData.totalResults ?? gridData.results.length ?? 0).toLocaleString()} results)
                   </span>
                   <div className="flex items-center gap-2">
                     <Button
@@ -2053,7 +2152,7 @@ export const OnlineMoviesPanel: React.FC<OnlineMoviesPanelProps> = ({
               />
             )}
           </div>
-        ) : gridData && gridData.results.length > 0 ? (
+        ) : gridData && Array.isArray(gridData.results) && gridData.results.length > 0 ? (
           <div className="space-y-6">
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-4">
               {gridData.results.map(renderPosterCard)}
@@ -2062,7 +2161,8 @@ export const OnlineMoviesPanel: React.FC<OnlineMoviesPanelProps> = ({
             {/* Pagination Footer */}
             <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[var(--mb-border-subtle)]">
               <span className="text-xs text-[var(--mb-text-muted)]">
-                Page {gridData.page} of {gridData.totalPages} ({gridData.totalResults.toLocaleString()} results)
+                Page {gridData.page ?? 1} of {gridData.totalPages ?? 1} (
+                {Number(gridData.totalResults ?? gridData.results.length ?? 0).toLocaleString()} results)
               </span>
               <div className="flex items-center gap-2">
                 <Button
@@ -2196,7 +2296,7 @@ export const OnlineMoviesPanel: React.FC<OnlineMoviesPanelProps> = ({
                       </span>
                     )}
                   </div>
-                  {activeDetails.genres.length > 0 && (
+                  {Array.isArray(activeDetails.genres) && activeDetails.genres.length > 0 && (
                     <div className="flex flex-wrap gap-1.5">
                       {activeDetails.genres.map((g) => (
                         <StatusBadge key={g.id} tone="neutral">
@@ -2244,7 +2344,7 @@ export const OnlineMoviesPanel: React.FC<OnlineMoviesPanelProps> = ({
                     )}
 
                     <div className="space-y-2">
-                      {sourcesBundle.sources.map((src: ResolvedMovieSource) => {
+                      {(Array.isArray(sourcesBundle.sources) ? sourcesBundle.sources : []).map((src: ResolvedMovieSource) => {
                         const badge = getPlaybackBadgeInfo(src);
                         return (
                           <div
@@ -2362,7 +2462,7 @@ export const OnlineMoviesPanel: React.FC<OnlineMoviesPanelProps> = ({
                     </div>
 
                     {/* Regional Legal Watch Providers (JustWatch via TMDB) */}
-                    {sourcesBundle.hasExternalWatchProviders && (
+                    {sourcesBundle.hasExternalWatchProviders && sourcesBundle.watchProviders && (
                       <div className="pt-2 border-t border-[var(--mb-border-subtle)] space-y-2">
                         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--mb-text-muted)]">
                           <span>
@@ -2383,10 +2483,18 @@ export const OnlineMoviesPanel: React.FC<OnlineMoviesPanelProps> = ({
                         </div>
                         <div className="flex flex-wrap gap-1.5">
                           {[
-                            ...sourcesBundle.watchProviders.flatrate,
-                            ...sourcesBundle.watchProviders.free,
-                            ...sourcesBundle.watchProviders.rent,
-                            ...sourcesBundle.watchProviders.buy,
+                            ...(Array.isArray(sourcesBundle.watchProviders.flatrate)
+                              ? sourcesBundle.watchProviders.flatrate
+                              : []),
+                            ...(Array.isArray(sourcesBundle.watchProviders.free)
+                              ? sourcesBundle.watchProviders.free
+                              : []),
+                            ...(Array.isArray(sourcesBundle.watchProviders.rent)
+                              ? sourcesBundle.watchProviders.rent
+                              : []),
+                            ...(Array.isArray(sourcesBundle.watchProviders.buy)
+                              ? sourcesBundle.watchProviders.buy
+                              : []),
                           ]
                             .slice(0, 10)
                             .map((wp, idx) => (
@@ -2403,7 +2511,10 @@ export const OnlineMoviesPanel: React.FC<OnlineMoviesPanelProps> = ({
             )}
 
             {/* TV Series Seasons & Episode Selection */}
-            {detailTarget?.mediaType === 'tv' && tvDetails && tvDetails.seasons.length > 0 && (
+            {detailTarget?.mediaType === 'tv' &&
+              tvDetails &&
+              Array.isArray(tvDetails.seasons) &&
+              tvDetails.seasons.length > 0 && (
               <section className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h4 className="text-sm font-semibold text-[var(--mb-text-primary)]">
@@ -2426,7 +2537,9 @@ export const OnlineMoviesPanel: React.FC<OnlineMoviesPanelProps> = ({
 
                 {isLoadingSeason ? (
                   <SkeletonBlock className="h-28 rounded-xl" />
-                ) : seasonDetails && seasonDetails.episodes.length > 0 ? (
+                ) : seasonDetails &&
+                  Array.isArray(seasonDetails.episodes) &&
+                  seasonDetails.episodes.length > 0 ? (
                   <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
                     {seasonDetails.episodes.map((ep) => {
                       const isChosen = selectedEpisodeNum === ep.episodeNumber;
@@ -2478,7 +2591,7 @@ export const OnlineMoviesPanel: React.FC<OnlineMoviesPanelProps> = ({
             )}
 
             {/* Cast Strip */}
-            {activeDetails.cast.length > 0 && (
+            {Array.isArray(activeDetails.cast) && activeDetails.cast.length > 0 && (
               <section className="space-y-2">
                 <h4 className="text-sm font-semibold text-[var(--mb-text-primary)]">Top Cast</h4>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -2509,7 +2622,7 @@ export const OnlineMoviesPanel: React.FC<OnlineMoviesPanelProps> = ({
             )}
 
             {/* Similar Titles */}
-            {activeDetails.similar.length > 0 && (
+            {Array.isArray(activeDetails.similar) && activeDetails.similar.length > 0 && (
               <section className="space-y-2">
                 <h4 className="text-sm font-semibold text-[var(--mb-text-primary)]">Similar Titles</h4>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">

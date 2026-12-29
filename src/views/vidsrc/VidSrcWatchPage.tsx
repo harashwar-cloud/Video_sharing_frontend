@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { isMovbeeDesktopApp, resolveInitialServerSelection } from '../../lib/desktopBridge';
 import { AlertCircle, ArrowLeft, ChevronLeft, ChevronRight, Server } from 'lucide-react';
 import { useAppSettings } from '../../context/SettingsContext';
+import { api, getToken } from '../../services/api';
 import {
   resolveNextEpisodeTarget,
   resolvePreviousEpisodeTarget,
@@ -64,52 +65,88 @@ export const VidSrcWatchPage: React.FC<VidSrcWatchPageProps> = ({ mode }) => {
     let cancelled = false;
     setLoading(true);
     setNotFound(false);
+    const isNumericTmdb = /^\d+$/.test(cleanId);
 
     if (mode === 'movie') {
-      vidsrcProvider
-        .getMovieInfo(cleanId)
-        .then((res) => {
+      const tmdbFallback =
+        getToken() && isNumericTmdb
+          ? api.getOnlineMovieDetails(Number(cleanId)).catch(() => null)
+          : Promise.resolve(null);
+      Promise.all([vidsrcProvider.getMovieInfo(cleanId).catch(() => null), tmdbFallback])
+        .then(([res, tmdbRes]) => {
           if (cancelled) return;
-          if (!res) {
+          if (res) {
+            setMovieInfo(res);
+          } else if (tmdbRes) {
+            setMovieInfo({
+              status_code: 200,
+              type: 'movie',
+              imdb_id: null,
+              tmdb_id: String(tmdbRes.tmdbId),
+              title: tmdbRes.title,
+              year: tmdbRes.releaseYear ? Number(tmdbRes.releaseYear) : null,
+              imdb_rating: tmdbRes.voteAverage ?? null,
+            });
+          } else {
             setMovieInfo(null);
             setNotFound(true);
-          } else {
-            setMovieInfo(res);
           }
-        })
-        .catch(() => {
-          if (!cancelled) setNotFound(true);
         })
         .finally(() => {
           if (!cancelled) setLoading(false);
         });
     } else {
+      const tmdbFallback =
+        getToken() && isNumericTmdb
+          ? api.getOnlineTvDetails(Number(cleanId)).catch(() => null)
+          : Promise.resolve(null);
       Promise.all([
-        vidsrcProvider.getTvInfo(cleanId),
-        vidsrcProvider.getEpisodeInfo(cleanId, seasonNum, episodeNum),
+        vidsrcProvider.getTvInfo(cleanId).catch(() => null),
+        vidsrcProvider.getEpisodeInfo(cleanId, seasonNum, episodeNum).catch(() => null),
+        tmdbFallback,
       ])
-        .then(([showRes, epRes]) => {
+        .then(([showRes, epRes, tmdbRes]) => {
           if (cancelled) return;
-          if (!showRes && !epRes) {
-            setNotFound(true);
-            return;
-          }
-          if (epRes === null && showRes === null) {
-            setNotFound(true);
-            return;
-          }
-          // Treat explicit 404 on episode endpoint when show itself also 404s or episode missing
-          if (!epRes) {
+          if (epRes) {
             setTvInfo(showRes);
-            setEpisodeInfo(null);
-            setNotFound(true);
+            setEpisodeInfo(epRes);
+            return;
+          }
+          if (tmdbRes && Array.isArray(tmdbRes.seasons) && tmdbRes.seasons.length > 0) {
+            const mappedSeasons = tmdbRes.seasons
+              .filter((s) => s.episodeCount > 0)
+              .map((s) => ({
+                season: s.seasonNumber,
+                episodes: s.episodeCount,
+                first_episode: 1,
+                last_episode: s.episodeCount,
+                quality: 'HD',
+              }));
+            setTvInfo({
+              status_code: 200,
+              type: 'tv',
+              imdb_id: null,
+              tmdb_id: String(tmdbRes.tmdbId),
+              title: tmdbRes.title,
+              year: tmdbRes.releaseYear ? Number(tmdbRes.releaseYear) : null,
+              seasons: mappedSeasons,
+              total_episodes: mappedSeasons.reduce((a, b) => a + b.episodes, 0),
+            });
+            setEpisodeInfo({
+              status_code: 200,
+              type: 'episode',
+              show_title: tmdbRes.title,
+              imdb_id: null,
+              tmdb_id: String(tmdbRes.tmdbId),
+              year: tmdbRes.releaseYear ? Number(tmdbRes.releaseYear) : null,
+              season: seasonNum,
+              episode: episodeNum,
+            });
             return;
           }
           setTvInfo(showRes);
-          setEpisodeInfo(epRes);
-        })
-        .catch(() => {
-          if (!cancelled) setNotFound(true);
+          setEpisodeInfo(null);
+          setNotFound(true);
         })
         .finally(() => {
           if (!cancelled) setLoading(false);
