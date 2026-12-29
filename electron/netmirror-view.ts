@@ -433,7 +433,10 @@ export class NetMirrorViewController {
       }
     });
 
-    wc.on('did-start-loading', () => {
+    wc.on('did-start-navigation', (details) => {
+      if (!details.isMainFrame || details.isSameDocument) {
+        return;
+      }
       this.mainFrameFailed = false;
       this.emitState({
         status: this.hasInitialRender ? 'ready' : 'loading',
@@ -441,6 +444,18 @@ export class NetMirrorViewController {
         errorCode: undefined,
         errorDescription: undefined,
       });
+    });
+
+    wc.on('did-start-loading', () => {
+      if (!this.hasInitialRender) {
+        this.mainFrameFailed = false;
+        this.emitState({
+          status: 'loading',
+          navigating: true,
+          errorCode: undefined,
+          errorDescription: undefined,
+        });
+      }
     });
 
     const markReadyIfPermitted = () => {

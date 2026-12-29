@@ -114,7 +114,7 @@ export interface OnlineMoviesPanelProps {
     revision?: number;
     operationId?: string;
     forcePlay?: boolean;
-  }) => void;
+  }) => boolean | void;
   onSendOnlineMovieReadiness?: (params: {
     ready: boolean;
     state: 'loading' | 'buffering' | 'seeking' | 'ready';
@@ -139,7 +139,7 @@ export interface OnlineMoviesPanelProps {
     revision?: number;
     operationId?: string;
     forcePlay?: boolean;
-  }) => void;
+  }) => boolean | void;
   onSendNetMirrorReadiness?: (params: {
     ready: boolean;
     state: 'loading' | 'buffering' | 'seeking' | 'ready';
@@ -283,21 +283,28 @@ export const OnlineMoviesPanel: React.FC<OnlineMoviesPanelProps> = ({
       lastNetMirrorNavRevRef.current = 0;
       return;
     }
+    const isExplicitNmEvent =
+      lastNetMirrorSignalAction === 'NETMIRROR_NAVIGATE' ||
+      lastNetMirrorSignalAction === 'NETMIRROR_PLAY' ||
+      lastNetMirrorSignalAction === 'NETMIRROR_SEEK' ||
+      lastNetMirrorSignalAction === 'NETMIRROR_PAUSE';
     const revIncreased = nextRev > lastNetMirrorNavRevRef.current;
-    if (
-      revIncreased ||
-      lastNetMirrorSignalAction === 'NETMIRROR_NAVIGATE'
-    ) {
+    const nmNewerThanTmdb =
+      !onlineMovieSync?.tmdbId ||
+      Number(netmirrorSync?.updatedAtMs || 0) >= Number(onlineMovieSync?.updatedAtMs || 0);
+    if (revIncreased || isExplicitNmEvent || (lastNetMirrorSignalAction === 'SYNC_STATE' && nmNewerThanTmdb)) {
       lastNetMirrorNavRevRef.current = Math.max(1, nextRev);
-      if (!onlineMovieSync?.tmdbId || lastNetMirrorSignalAction === 'NETMIRROR_NAVIGATE') {
+      if (isExplicitNmEvent || nmNewerThanTmdb) {
         setSelectedServer('server2');
       }
     }
   }, [
     netmirrorSync?.url,
     netmirrorSync?.revision,
+    netmirrorSync?.updatedAtMs,
     lastNetMirrorSignalAction,
     onlineMovieSync?.tmdbId,
+    onlineMovieSync?.updatedAtMs,
   ]);
   const netmirrorRoomSyncProp = useMemo(
     () => ({

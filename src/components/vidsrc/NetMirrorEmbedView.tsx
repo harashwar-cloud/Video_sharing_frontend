@@ -71,7 +71,7 @@ export interface NetMirrorRoomSyncProps {
     revision?: number;
     operationId?: string;
     forcePlay?: boolean;
-  }) => void;
+  }) => boolean | void;
   onReportReadiness?: (params: {
     ready: boolean;
     state: 'loading' | 'buffering' | 'seeking' | 'ready';
@@ -220,6 +220,10 @@ export const NetMirrorEmbedView: React.FC<NetMirrorEmbedViewProps> = ({
   const lastViewerSeekAtRef = useRef<number>(0);
   const lastReportedReadyKeyRef = useRef<string>('');
   const pollInFlightRef = useRef<boolean>(false);
+  const lastControllerPlaySyncAtRef = useRef<number>(0);
+  const lastPausedByWaitRef = useRef<boolean>(false);
+  const isLaunchingDesktopRef = useRef<boolean>(false);
+  const autoLaunchedSyncKeyRef = useRef<string>('');
 
   const activeExternalUrl = desktop
     ? desktopState.currentUrl || NETMIRROR_EXTERNAL_URL
@@ -484,6 +488,11 @@ export const NetMirrorEmbedView: React.FC<NetMirrorEmbedViewProps> = ({
     }
 
     if (roomSync.isController) {
+      if (sync.operationId?.startsWith('nm_wait_')) {
+        lastPausedByWaitRef.current = true;
+      } else if (sync.playing || roomSync.lastSignalAction === 'NETMIRROR_NAVIGATE') {
+        lastPausedByWaitRef.current = false;
+      }
       suppressControllerUntilRef.current = Date.now() + 1400;
     }
 
@@ -595,15 +604,16 @@ export const NetMirrorEmbedView: React.FC<NetMirrorEmbedViewProps> = ({
     lastSyncedNavUrlRef.current = normCurrent;
     lastControllerSampleRef.current = null;
 
-    if (roomSync.onSendSync) {
-      roomSync.onSendSync({
+    const sentViaWs =
+      roomSync.onSendSync?.({
         action: 'NETMIRROR_NAVIGATE',
         url: desktopState.currentUrl,
         title: desktopState.title || 'NetMirror',
         hasVideoControl: Boolean(localMediaStatus?.found),
         operationId: `nm_nav_${Date.now().toString(36)}`,
-      });
-    } else {
+      }) === true;
+
+    if (!sentViaWs) {
       void api
         .setRoomNetMirrorSync(roomCode, {
           url: desktopState.currentUrl,
@@ -697,7 +707,15 @@ export const NetMirrorEmbedView: React.FC<NetMirrorEmbedViewProps> = ({
             const prev = lastControllerSampleRef.current;
             if (!prev) {
               lastControllerSampleRef.current = { ...media, sampledAtMs: now };
-              if (media.found && media.playing && sync && !sync.playing) {
+              if (
+                media.found &&
+                media.playing &&
+                sync &&
+                !sync.playing &&
+                !lastPausedByWaitRef.current &&
+                now - lastControllerPlaySyncAtRef.current >= 1500
+              ) {
+                lastControllerPlaySyncAtRef.current = now;
                 currentRoomSync.onSendSync?.({
                   action: 'NETMIRROR_PLAY',
                   currentTime: media.currentTime,
@@ -715,7 +733,16 @@ export const NetMirrorEmbedView: React.FC<NetMirrorEmbedViewProps> = ({
                 ? prev.currentTime + dtSec * (prev.playbackRate || 1)
                 : prev.currentTime;
 
-              if ((!prev.found || !prev.playing) && media.playing) {
+              if (
+                ((!prev.found || !prev.playing) && media.playing) ||
+                (media.playing &&
+                  sync &&
+                  !sync.playing &&
+                  !lastPausedByWaitRef.current &&
+                  now - lastControllerPlaySyncAtRef.current >= 1500)
+              ) {
+                lastControllerPlaySyncAtRef.current = now;
+                lastPausedByWaitRef.current = false;
                 currentRoomSync.onSendSync?.({
                   action: 'NETMIRROR_PLAY',
                   currentTime: media.currentTime,
@@ -1048,10 +1075,11 @@ export const NetMirrorEmbedView: React.FC<NetMirrorEmbedViewProps> = ({
     };
   }, []);
 
-  const handleOpenDesktopApp = async () => {
-    if (isLaunchingDesktop) {
+  const handleOpenDesktopApp = useCallback(async () => {
+    if (isLaunchingDesktopRef.current) {
       return;
     }
+    isLaunchingDesktopRef.current = true;
     setIsLaunchingDesktop(true);
     setIsCheckingDesktopApp(true);
     setLaunchError(null);
@@ -1127,9 +1155,40 @@ export const NetMirrorEmbedView: React.FC<NetMirrorEmbedViewProps> = ({
           : 'Could not prepare Movbee Desktop launch. Please verify your connection.'
       );
     } finally {
+      isLaunchingDesktopRef.current = false;
       setIsLaunchingDesktop(false);
     }
-  };
+  }, [roomCode]);
+
+  // Automatically open Movbee Desktop/Mobile App when Admin plays/navigates Server 2 while Viewer is in browser
+  useEffect(() => {
+    if (desktop || configuredWebOrigin || !roomCode || !roomSync || roomSync.isController) {
+      return;
+    }
+    const syncUrl = roomSync.syncState?.url;
+    if (!syncUrl || !getToken()) {
+      return;
+    }
+    const syncRev = roomSync.syncState?.revision ?? 1;
+    const isPlayTrigger =
+      roomSync.lastSignalAction === 'NETMIRROR_PLAY' || Boolean(roomSync.syncState?.playing);
+    const launchKey = `${roomCode}:${syncRev}:${isPlayTrigger ? 'play' : 'nav'}`;
+    if (autoLaunchedSyncKeyRef.current === launchKey) {
+      return;
+    }
+    if (desktopNotDetected && !isPlayTrigger) {
+      return;
+    }
+    autoLaunchedSyncKeyRef.current = launchKey;
+    void handleOpenDesktopApp();
+  }, [
+    desktop,
+    configuredWebOrigin,
+    roomCode,
+    roomSync,
+    desktopNotDetected,
+    handleOpenDesktopApp,
+  ]);
 
   const showDesktopSkeleton = desktop && desktopState.status === 'loading';
   const showDesktopError = desktop && desktopState.status === 'error';
@@ -1158,7 +1217,7 @@ export const NetMirrorEmbedView: React.FC<NetMirrorEmbedViewProps> = ({
           {desktop ? (
             <span className="text-xs text-[var(--mb-text-muted)] truncate max-w-[260px]">
               {desktopState.status === 'loading' || desktopState.navigating
-                ? 'Loading netmirror.mov...'
+                ? `Loading ${(() => { try { return new URL(desktopState.currentUrl || NETMIRROR_EXTERNAL_URL).hostname; } catch { return 'NetMirror'; } })()}...`
                 : desktopState.currentUrl}
             </span>
           ) : (
@@ -1599,7 +1658,7 @@ export const NetMirrorEmbedView: React.FC<NetMirrorEmbedViewProps> = ({
               <p className="text-xs text-[var(--mb-text-muted)]">
                 {isObstructed
                   ? 'Desktop browser view paused while modal dialog is open.'
-                  : 'Loading https://netmirror.mov/ inside Movbee Desktop...'}
+                  : `Loading ${desktopState.currentUrl || NETMIRROR_EXTERNAL_URL} inside Movbee Desktop...`}
               </p>
             </div>
           ) : (

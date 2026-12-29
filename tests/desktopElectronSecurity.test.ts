@@ -34,9 +34,10 @@ import {
 } from '../src/lib/desktopBridge.ts';
 
 test('Electron NetMirror host and URL validation enforces HTTPS NetMirror origins only', () => {
+  assert.equal(NETMIRROR_ENTRY_URL, 'https://netmirror.fast/');
+  assert.equal(isAllowedNetMirrorHost('netmirror.fast'), true);
   assert.equal(isAllowedNetMirrorHost('netmirror.show'), true);
   assert.equal(isAllowedNetMirrorHost('netmirror.mov'), true);
-  assert.equal(isAllowedNetMirrorHost('netmirror.fast'), true);
   assert.equal(isAllowedNetMirrorHost('cdn.netmirror.mov'), true);
   assert.equal(isAllowedNetMirrorHost('netmirror.mov.evil.com'), false);
   assert.equal(isAllowedNetMirrorHost('evilnetmirror.mov'), false);
@@ -366,6 +367,7 @@ test('Desktop and Mobile NetMirror integrations isolate popup ads silently and s
   const embedSrc = fs.readFileSync(path.join(root, 'src/components/vidsrc/NetMirrorEmbedView.tsx'), 'utf8');
 
   assert.ok(viewSrc.includes('popupWindows') && viewSrc.includes('clearPopupAds'));
+  assert.ok(viewSrc.includes("wc.on('did-start-navigation'"), 'NetMirrorViewController must track main-frame navigations without flapping on subframes');
   assert.ok(viewSrc.includes('show: false') && viewSrc.includes('skipTaskbar: true') && viewSrc.includes('setAudioMuted(true)'));
   assert.equal(viewSrc.includes('shell.openExternal'), false, 'NetMirror popup handler must keep popup ads hidden inside app rather than launching external browser');
   assert.ok(mainSrc.includes("ipcMain.handle('netmirror:clear-popup-ads'"));
@@ -373,4 +375,5 @@ test('Desktop and Mobile NetMirror integrations isolate popup ads silently and s
   assert.ok(bridgeSrc.includes('clearPopupAds?: () => Promise<number>'));
   assert.ok(embedSrc.includes('data-testid="netmirror-clear-popup-ads"') && embedSrc.includes('Clear Popup Ads'));
   assert.ok(embedSrc.includes('media.readyState >= 1'), 'Duration seek must wait until video metadata reaches readyState >= 1');
+  assert.ok(embedSrc.includes('autoLaunchedSyncKeyRef'), 'Website room viewers must auto-trigger app handoff when Admin opens/plays Server 2');
 });

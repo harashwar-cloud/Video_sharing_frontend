@@ -1,11 +1,11 @@
 import path from 'node:path';
 
-export const NETMIRROR_ENTRY_URL = 'https://netmirror.show/';
-export const NETMIRROR_FALLBACK_OPEN_URL = 'https://netmirror.show/';
+export const NETMIRROR_ENTRY_URL = 'https://netmirror.fast/';
+export const NETMIRROR_FALLBACK_OPEN_URL = 'https://netmirror.fast/';
 export const NETMIRROR_ALLOWED_BASE_DOMAINS: readonly string[] = [
+  'netmirror.fast',
   'netmirror.show',
   'netmirror.mov',
-  'netmirror.fast',
   'netmirror.film',
   'netmirror.cc',
   'netmirror.gg',

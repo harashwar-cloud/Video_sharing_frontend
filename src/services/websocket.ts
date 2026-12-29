@@ -503,7 +503,7 @@ export class RoomSocketClient {
     revision?: number;
     operationId?: string;
     forcePlay?: boolean;
-  }) {
+  }): boolean {
     if (this.client?.connected) {
       this.client.publish({
         destination: `/app/room/${this.roomCode}/sync`,
@@ -526,7 +526,9 @@ export class RoomSocketClient {
           clientTime: Date.now(),
         }),
       });
+      return true;
     }
+    return false;
   }
 
   sendNetMirrorReadiness(params: {

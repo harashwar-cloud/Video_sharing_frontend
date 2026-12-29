@@ -1,4 +1,4 @@
-export const NETMIRROR_EXTERNAL_URL = 'https://netmirror.show/';
+export const NETMIRROR_EXTERNAL_URL = 'https://netmirror.fast/';
 export const DEFAULT_DESKTOP_DOWNLOAD_URL =
   'https://github.com/movbeeofficial/movbee/releases/latest/download/Movbee-Desktop-Setup.exe';
 export const DEFAULT_MOBILE_DOWNLOAD_URL =

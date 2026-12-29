@@ -1230,7 +1230,11 @@ export const Room: React.FC = () => {
                 }
               : prev
           );
-          if (msg.action === 'NETMIRROR_NAVIGATE') {
+          if (
+            msg.action === 'NETMIRROR_NAVIGATE' ||
+            msg.action === 'NETMIRROR_PLAY' ||
+            msg.action === 'NETMIRROR_SEEK'
+          ) {
             setWorkspaceMode('movies');
           }
           return;
@@ -1252,6 +1256,9 @@ export const Room: React.FC = () => {
             setLastNetMirrorSignalAction('SYNC_STATE');
             if ('netmirrorWaitStatus' in msg) {
               setNetmirrorWaitStatus(msg.netmirrorWaitStatus ?? null);
+            }
+            if ((msg.netmirrorSync as { url?: string } | null)?.url) {
+              setWorkspaceMode('movies');
             }
           }
           setRoom((prev: any) =>
@@ -3526,7 +3533,7 @@ export const Room: React.FC = () => {
                             socketClientRef.current?.sendOnlineMovieReadiness(params)
                           }
                           onSendNetMirrorSync={(params) =>
-                            socketClientRef.current?.sendNetMirrorSync(params)
+                            socketClientRef.current?.sendNetMirrorSync(params) ?? false
                           }
                           onSendNetMirrorReadiness={(params) =>
                             socketClientRef.current?.sendNetMirrorReadiness(params)
