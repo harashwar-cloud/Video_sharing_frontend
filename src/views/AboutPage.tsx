@@ -164,6 +164,54 @@ export const AboutPage: React.FC = () => {
           </div>
         </section>
 
+        {/* TMDB & Provider Attribution */}
+        <section className="rounded-xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-6 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="space-y-1 max-w-2xl">
+              <p className="text-xs font-semibold uppercase tracking-wider text-[var(--mb-text-muted)]">
+                Metadata &amp; Streaming Data Attribution
+              </p>
+              <p className="text-sm text-[var(--mb-text-primary)] font-medium">
+                This product uses the TMDB API but is not endorsed or certified by TMDB.
+              </p>
+              <p className="text-xs text-[var(--mb-text-muted)]">
+                Streaming, rental, and purchase availability listings in Online Movies are powered by JustWatch via TMDB.
+              </p>
+            </div>
+            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-elevated)]">
+              <svg
+                viewBox="0 0 112 24"
+                className="h-3.5 w-auto text-[var(--mb-text-secondary)]"
+                role="img"
+                aria-label="TMDB"
+              >
+                <rect x="0" y="4" width="32" height="16" rx="8" fill="currentColor" opacity="0.2" />
+                <text
+                  x="16"
+                  y="15.5"
+                  textAnchor="middle"
+                  fontSize="9"
+                  fontWeight="700"
+                  fill="currentColor"
+                  fontFamily="sans-serif"
+                >
+                  TMDB
+                </text>
+                <text
+                  x="40"
+                  y="15.5"
+                  fontSize="10"
+                  fontWeight="600"
+                  fill="currentColor"
+                  fontFamily="sans-serif"
+                >
+                  The Movie Database
+                </text>
+              </svg>
+            </div>
+          </div>
+        </section>
+
         {/* Operator & Footer Actions */}
         <section className="rounded-xl border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1 text-sm">

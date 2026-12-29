@@ -21,6 +21,18 @@ export class RoomSocketClient {
   private onConnectCallback?: () => void;
   private onDisconnectCallback?: () => void;
   private onClockOffsetChange?: (offsetMs: number, rttMs?: number) => void;
+  private pendingMovieReadiness: {
+    ready: boolean;
+    state: 'loading' | 'buffering' | 'seeking' | 'ready';
+    currentTime: number;
+    revision: number;
+  } | null = null;
+  private pendingNetMirrorReadiness: {
+    ready: boolean;
+    state: 'loading' | 'buffering' | 'seeking' | 'ready';
+    currentTime: number;
+    revision: number;
+  } | null = null;
 
   constructor(roomCode: string) {
     this.roomCode = roomCode;
@@ -140,7 +152,12 @@ export class RoomSocketClient {
     this.onDisconnectCallback = callbacks.onDisconnect;
     this.onClockOffsetChange = callbacks.onClockOffsetChange;
 
-    const apiUrl = import.meta.env?.VITE_API_URL || 'http://localhost:8080';
+    const configuredApiUrl = (import.meta.env?.VITE_API_URL || '').trim();
+    const apiUrl =
+      configuredApiUrl ||
+      (typeof window !== 'undefined' && window.location?.origin
+        ? window.location.origin
+        : 'http://localhost:8080');
     const wsBase = apiUrl.startsWith('https')
       ? apiUrl.replace(/^https/, 'wss')
       : apiUrl.replace(/^http/, 'ws');
@@ -273,6 +290,18 @@ export class RoomSocketClient {
         destination: `/app/room/${this.roomCode}/join`,
       });
 
+      if (this.pendingMovieReadiness) {
+        const queued = this.pendingMovieReadiness;
+        this.pendingMovieReadiness = null;
+        this.sendOnlineMovieReadiness(queued);
+      }
+
+      if (this.pendingNetMirrorReadiness) {
+        const queued = this.pendingNetMirrorReadiness;
+        this.pendingNetMirrorReadiness = null;
+        this.sendNetMirrorReadiness(queued);
+      }
+
       this.initialPingTimers.push(
         setTimeout(() => this.sendClockPing(), 1500),
         setTimeout(() => this.sendClockPing(), 3500),
@@ -344,6 +373,183 @@ export class RoomSocketClient {
           ...(extra || {}),
         }),
       });
+    }
+  }
+
+  sendExternalWebsiteSync(params: {
+    command: 'PLAY' | 'PAUSE' | 'SEEK' | 'STATE';
+    playing: boolean;
+    currentTime: number;
+    revision?: number;
+    url?: string;
+    provider?: string;
+    syncMode?: string;
+  }) {
+    if (this.client?.connected) {
+      this.client.publish({
+        destination: `/app/room/${this.roomCode}/sync`,
+        body: JSON.stringify({
+          action: 'EXTERNAL_SITE_SYNC',
+          command: params.command,
+          playing: params.playing,
+          currentTime: Math.max(0, Number(params.currentTime || 0)),
+          revision: params.revision,
+          url: params.url,
+          provider: params.provider,
+          syncMode: params.syncMode,
+          clientTime: Date.now(),
+        }),
+      });
+    }
+  }
+
+  sendYouTubeSync(params: {
+    action: 'YT_PLAY' | 'YT_PAUSE' | 'YT_SEEK' | 'YT_RATE' | 'YT_HEARTBEAT';
+    currentTime: number;
+    playing?: boolean;
+    playbackRate?: number;
+    duration?: number;
+    revision?: number;
+    operationId?: string;
+  }) {
+    if (this.client?.connected) {
+      this.client.publish({
+        destination: `/app/room/${this.roomCode}/sync`,
+        body: JSON.stringify({
+          action: params.action,
+          currentTime: Math.max(0, Number(params.currentTime || 0)),
+          ...(params.playing !== undefined ? { playing: Boolean(params.playing) } : {}),
+          ...(params.playbackRate !== undefined ? { playbackRate: Number(params.playbackRate) } : {}),
+          ...(params.duration !== undefined && params.duration > 0
+            ? { duration: Number(params.duration) }
+            : {}),
+          ...(params.revision !== undefined ? { revision: Number(params.revision) } : {}),
+          ...(params.operationId ? { operationId: params.operationId } : {}),
+          clientTime: Date.now(),
+        }),
+      });
+    }
+  }
+
+  sendOnlineMovieSync(params: {
+    action: 'MOVIE_PLAY' | 'MOVIE_PAUSE' | 'MOVIE_SEEK' | 'MOVIE_RATE' | 'MOVIE_HEARTBEAT';
+    currentTime: number;
+    playing?: boolean;
+    playbackRate?: number;
+    duration?: number;
+    revision?: number;
+    operationId?: string;
+    forcePlay?: boolean;
+  }) {
+    if (this.client?.connected) {
+      this.client.publish({
+        destination: `/app/room/${this.roomCode}/sync`,
+        body: JSON.stringify({
+          action: params.action,
+          currentTime: Math.max(0, Number(params.currentTime || 0)),
+          ...(params.playing !== undefined ? { playing: Boolean(params.playing) } : {}),
+          ...(params.playbackRate !== undefined ? { playbackRate: Number(params.playbackRate) } : {}),
+          ...(params.duration !== undefined && params.duration > 0
+            ? { duration: Number(params.duration) }
+            : {}),
+          ...(params.revision !== undefined ? { revision: Number(params.revision) } : {}),
+          ...(params.operationId ? { operationId: params.operationId } : {}),
+          ...(params.forcePlay ? { forcePlay: true } : {}),
+          clientTime: Date.now(),
+        }),
+      });
+    }
+  }
+
+  sendOnlineMovieReadiness(params: {
+    ready: boolean;
+    state: 'loading' | 'buffering' | 'seeking' | 'ready';
+    currentTime: number;
+    revision: number;
+  }) {
+    if (this.client?.connected) {
+      this.pendingMovieReadiness = null;
+      this.client.publish({
+        destination: `/app/room/${this.roomCode}/sync`,
+        body: JSON.stringify({
+          action: 'MOVIE_READINESS',
+          ready: Boolean(params.ready),
+          state: params.state,
+          currentTime: Math.max(0, Number(params.currentTime || 0)),
+          revision: Number(params.revision || 1),
+          clientTime: Date.now(),
+        }),
+      });
+    } else {
+      this.pendingMovieReadiness = params;
+    }
+  }
+
+  sendNetMirrorSync(params: {
+    action:
+      | 'NETMIRROR_NAVIGATE'
+      | 'NETMIRROR_PLAY'
+      | 'NETMIRROR_PAUSE'
+      | 'NETMIRROR_SEEK'
+      | 'NETMIRROR_RATE'
+      | 'NETMIRROR_HEARTBEAT';
+    url?: string;
+    title?: string;
+    currentTime?: number;
+    playing?: boolean;
+    playbackRate?: number;
+    duration?: number;
+    hasVideoControl?: boolean;
+    revision?: number;
+    operationId?: string;
+    forcePlay?: boolean;
+  }) {
+    if (this.client?.connected) {
+      this.client.publish({
+        destination: `/app/room/${this.roomCode}/sync`,
+        body: JSON.stringify({
+          action: params.action,
+          ...(params.url ? { url: params.url } : {}),
+          ...(params.title ? { title: params.title } : {}),
+          currentTime: Math.max(0, Number(params.currentTime || 0)),
+          ...(params.playing !== undefined ? { playing: Boolean(params.playing) } : {}),
+          ...(params.playbackRate !== undefined ? { playbackRate: Number(params.playbackRate) } : {}),
+          ...(params.duration !== undefined && params.duration > 0
+            ? { duration: Number(params.duration) }
+            : {}),
+          ...(params.hasVideoControl !== undefined
+            ? { hasVideoControl: Boolean(params.hasVideoControl) }
+            : {}),
+          ...(params.revision !== undefined ? { revision: Number(params.revision) } : {}),
+          ...(params.operationId ? { operationId: params.operationId } : {}),
+          ...(params.forcePlay ? { forcePlay: true } : {}),
+          clientTime: Date.now(),
+        }),
+      });
+    }
+  }
+
+  sendNetMirrorReadiness(params: {
+    ready: boolean;
+    state: 'loading' | 'buffering' | 'seeking' | 'ready';
+    currentTime: number;
+    revision: number;
+  }) {
+    if (this.client?.connected) {
+      this.pendingNetMirrorReadiness = null;
+      this.client.publish({
+        destination: `/app/room/${this.roomCode}/sync`,
+        body: JSON.stringify({
+          action: 'NETMIRROR_READINESS',
+          ready: Boolean(params.ready),
+          state: params.state,
+          currentTime: Math.max(0, Number(params.currentTime || 0)),
+          revision: Number(params.revision || 1),
+          clientTime: Date.now(),
+        }),
+      });
+    } else {
+      this.pendingNetMirrorReadiness = params;
     }
   }
 
@@ -446,6 +652,8 @@ export class RoomSocketClient {
 
   disconnect() {
     this.clearClockTimers();
+    this.pendingMovieReadiness = null;
+    this.pendingNetMirrorReadiness = null;
     if (this.client) {
       // Notify other room members we are leaving
       if (this.client.connected) {

@@ -1,4 +1,5 @@
-import React, { useRef, useEffect, useState, useCallback } from 'react';
+import React, { useRef, useEffect, useState, useCallback, useMemo } from 'react';
+import Hls from 'hls.js';
 import {
   Play,
   Pause,
@@ -47,6 +48,7 @@ import {
  */
 export type VideoSource = 'local' | 'drive' | 'remote';
 const EMPTY_QUALITIES: DrivePlaybackQuality[] = [];
+const EMPTY_FALLBACK_URLS: string[] = [];
 
 export interface AudioTrackInfo {
   id: string;
@@ -74,6 +76,7 @@ interface VideoPlayerProps {
   adaptiveSupported?: boolean;
   adaptiveManifestType?: 'hls' | 'dash' | null;
   qualities?: DrivePlaybackQuality[];
+  fallbackUrls?: string[];
   previewFallbackUrl?: string | null;
   compatibilityWarning?: string | null;
   initialPlaybackMethod?: string | null;
@@ -152,6 +155,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   adaptiveSupported = false,
   adaptiveManifestType = null,
   qualities = EMPTY_QUALITIES,
+  fallbackUrls = EMPTY_FALLBACK_URLS,
   previewFallbackUrl = null,
   compatibilityWarning = null,
   initialPlaybackMethod = null,
@@ -194,6 +198,18 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const [showAudioMenu, setShowAudioMenu] = useState(false);
   const [hasAudioTrackSupport, setHasAudioTrackSupport] = useState(false);
   const audioMenuRef = useRef<HTMLDivElement>(null);
+  const hlsRef = useRef<Hls | null>(null);
+  const [hlsFallbackIdx, setHlsFallbackIdx] = useState(0);
+
+  const useHlsPlayback =
+    adaptiveManifestType === 'hls' || /\.m3u8(?:$|\?)/i.test(videoUrl || '');
+  const hlsCandidates = useMemo(() => {
+    const merged = [videoUrl, ...fallbackUrls].filter(
+      (u): u is string => typeof u === 'string' && u.trim().length > 0
+    );
+    return Array.from(new Set(merged));
+  }, [videoUrl, fallbackUrls]);
+  const activeHlsUrl = hlsCandidates[hlsFallbackIdx] ?? videoUrl;
 
   // Speed, Quality, Diagnostics, and Google Drive Preview fallback states
   const [playbackRate, setPlaybackRate] = useState<number>(1);
@@ -245,6 +261,19 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   });
 
   const updateAudioTracks = useCallback(() => {
+    if (hlsRef.current && hlsRef.current.audioTracks?.length) {
+      const hls = hlsRef.current;
+      const tracks: AudioTrackInfo[] = hls.audioTracks.map((t, i) => ({
+        id: String(t.id ?? i),
+        label: t.name || t.lang || `Audio ${i + 1}`,
+        language: t.lang || 'unknown',
+        enabled: i === hls.audioTrack,
+        index: i,
+      }));
+      setAudioTracks(tracks);
+      setHasAudioTrackSupport(true);
+      return;
+    }
     const video = videoRef.current;
     if (!video) return;
 
@@ -319,7 +348,88 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     };
   }, [showAudioMenu]);
 
+  // Attach hls.js for HLS streams & expose hls.audioTracks + candidate URL fallback
+  useEffect(() => {
+    if (!useHlsPlayback || usePreviewIframe || !activeHlsUrl) {
+      if (hlsRef.current) {
+        hlsRef.current.destroy();
+        hlsRef.current = null;
+      }
+      return;
+    }
+    const video = videoRef.current;
+    if (!video) return;
+
+    if (hlsRef.current) {
+      hlsRef.current.destroy();
+      hlsRef.current = null;
+    }
+
+    if (Hls.isSupported()) {
+      const hls = new Hls({ enableWorker: true });
+      hlsRef.current = hls;
+      let hopped = false;
+
+      const syncHlsAudio = () => updateAudioTracks();
+      hls.on(Hls.Events.MANIFEST_PARSED, syncHlsAudio);
+      hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, syncHlsAudio);
+      hls.on(Hls.Events.AUDIO_TRACK_SWITCHED, syncHlsAudio);
+
+      hls.on(Hls.Events.ERROR, (_evt, data) => {
+        if (hopped) return;
+        const httpCode = (data as { response?: { code?: number } })?.response?.code;
+        const fastHopFailover =
+          data?.details === Hls.ErrorDetails.MANIFEST_LOAD_ERROR &&
+          (httpCode === 429 || httpCode === 403 || httpCode === 404 || httpCode === 0);
+        if (!data?.fatal && !fastHopFailover) return;
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR || fastHopFailover) {
+          if (hlsFallbackIdx + 1 < hlsCandidates.length) {
+            hopped = true;
+            hls.destroy();
+            if (hlsRef.current === hls) hlsRef.current = null;
+            setHlsFallbackIdx((prev) => prev + 1);
+            return;
+          }
+          setLocalError(`HLS stream error (${data.details}). Click Retry or switch server.`);
+        } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+          hls.recoverMediaError();
+        } else if (hlsFallbackIdx + 1 < hlsCandidates.length) {
+          hopped = true;
+          hls.destroy();
+          if (hlsRef.current === hls) hlsRef.current = null;
+          setHlsFallbackIdx((prev) => prev + 1);
+        } else {
+          setLocalError(`HLS playback failed (${data.details}).`);
+        }
+      });
+
+      hls.loadSource(activeHlsUrl);
+      hls.attachMedia(video);
+
+      return () => {
+        hls.destroy();
+        if (hlsRef.current === hls) hlsRef.current = null;
+      };
+    }
+
+    if (video.canPlayType('application/vnd.apple.mpegurl')) {
+      video.src = activeHlsUrl;
+      return () => {
+        video.removeAttribute('src');
+        video.load();
+      };
+    }
+
+    return undefined;
+  }, [useHlsPlayback, usePreviewIframe, activeHlsUrl, hlsFallbackIdx, hlsCandidates.length, updateAudioTracks]);
+
   const selectAudioTrack = (index: number) => {
+    if (hlsRef.current) {
+      hlsRef.current.audioTrack = index;
+      updateAudioTracks();
+      setShowAudioMenu(false);
+      return;
+    }
     const video = videoRef.current;
     if (!video) return;
 
@@ -564,6 +674,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     setIsCoordinatingSeek(false);
     setIsRecoveringStream(false);
     viewerReadySentRef.current = false;
+    setHlsFallbackIdx(0);
     setAudioTracks([]);
     setShowAudioMenu(false);
     setShowSpeedMenu(false);
@@ -1519,7 +1630,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       tabIndex={0}
       onMouseMove={handleInteraction}
       onTouchStart={handleInteraction}
-      className={`mb-media-stage relative w-full aspect-video bg-slate-950 rounded-2xl overflow-hidden border border-slate-800 shadow-2xl transition-all duration-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E11D48] ${
+      className={`mb-media-stage relative w-full aspect-video bg-slate-950 rounded-2xl overflow-hidden border border-slate-800 shadow-2xl transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E11D48] ${
         isFullscreen && !showControls ? 'cursor-none' : ''
       }`}
     >
@@ -1545,7 +1656,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         /* Native Custom HTML5 Video Element */
         <video
           ref={videoRef}
-          src={videoUrl}
+          src={useHlsPlayback ? undefined : videoUrl}
           crossOrigin={crossOrigin}
           className={`w-full h-full object-contain ${!isAdmin ? 'pointer-events-none' : ''}`}
           onClick={handleVideoClick}

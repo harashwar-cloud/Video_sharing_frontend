@@ -8,6 +8,7 @@ import {
   FolderOpen,
   Globe,
   HelpCircle,
+  Film,
   Home,
   Info,
   Key,
@@ -61,6 +62,9 @@ const SIDEBAR_COLLAPSE_KEY = 'movbee_sidebar_collapsed_v1';
 const ROUTE_TITLES: Record<string, string> = {
   '/dashboard': 'Home',
   '/explore': 'Explore Media',
+  '/movies': 'Online Movies',
+  '/search': 'Search Catalog',
+  '/settings': 'Language & Subtitles',
   '/public-library': 'Public Drive Library',
   '/recent': 'Recently Added',
   '/rooms': 'Watch Together',
@@ -309,6 +313,35 @@ export const AppShell: React.FC<AppShellProps> = ({
           </Link>
 
           <Link
+            to="/movies"
+            aria-current={pathname === '/movies' ? 'page' : undefined}
+            title="Online Movies"
+            className={navLinkClass(
+              pathname === '/movies' ||
+                pathname.startsWith('/movie/') ||
+                pathname.startsWith('/tv/') ||
+                pathname.startsWith('/watch/'),
+            )}
+          >
+            <span className="flex items-center gap-2.5 min-w-0">
+              <Film className="w-4 h-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              {!compact && <span className="truncate">Online Movies</span>}
+            </span>
+          </Link>
+
+          <Link
+            to="/search"
+            aria-current={pathname === '/search' ? 'page' : undefined}
+            title="Search Catalog"
+            className={navLinkClass(pathname === '/search')}
+          >
+            <span className="flex items-center gap-2.5 min-w-0">
+              <Search className="w-4 h-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              {!compact && <span className="truncate">Search Catalog</span>}
+            </span>
+          </Link>
+
+          <Link
             to="/explore"
             aria-current={pathname === '/explore' ? 'page' : undefined}
             title="Explore Media"
@@ -475,6 +508,18 @@ export const AppShell: React.FC<AppShellProps> = ({
               Settings
             </p>
           )}
+          <Link
+            to="/settings"
+            aria-current={pathname === '/settings' ? 'page' : undefined}
+            title="Language & Subtitles"
+            className={navLinkClass(pathname === '/settings')}
+          >
+            <span className="flex items-center gap-2.5 min-w-0">
+              <Tv className="w-4 h-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              {!compact && <span className="truncate">Language &amp; Subtitles</span>}
+            </span>
+          </Link>
+
           <Link
             to="/profile"
             aria-current={pathname === '/profile' ? 'page' : undefined}

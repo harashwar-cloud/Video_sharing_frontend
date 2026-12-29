@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate, Link, useLocation, useSearchParams } from 'react-router-dom';
 import { ArrowRight, ChevronDown, HelpCircle, Key, User } from 'lucide-react';
 import { api, ApiError, setAuthData } from '../services/api';
+import { isMovbeeDesktopApp } from '../lib/desktopBridge';
 import { usePageMetadata } from '../hooks/usePageMetadata';
 import { sanitizeRedirectPath } from '../utils/roomAccess.ts';
 import { GoogleSignInButton } from '../components/GoogleSignInButton';
@@ -22,11 +23,13 @@ export const Login: React.FC = () => {
       prefillIdentifier?: string;
       notice?: string;
     } | null) || null;
+  const isDesktop = isMovbeeDesktopApp();
+  const defaultDestination = isDesktop ? '/movies?server=2' : '/dashboard';
   const rawRedirect = searchParams.get('redirect') || locationState?.from;
-  const redirectTarget = sanitizeRedirectPath(rawRedirect, '/dashboard');
-  const hasExplicitRedirect = Boolean(rawRedirect && redirectTarget !== '/dashboard');
+  const redirectTarget = sanitizeRedirectPath(rawRedirect, defaultDestination);
+  const hasExplicitRedirect = Boolean(rawRedirect && redirectTarget !== defaultDestination);
   const authRedirectQuery =
-    redirectTarget !== '/dashboard' ? `?redirect=${encodeURIComponent(redirectTarget)}` : '';
+    redirectTarget !== defaultDestination ? `?redirect=${encodeURIComponent(redirectTarget)}` : '';
 
   usePageMetadata({
     title: 'Sign In | Movbee',
@@ -87,7 +90,7 @@ export const Login: React.FC = () => {
     isTeamMember?: boolean;
   }) => {
     setAuthData(res.token, res.username, res.role, res.isTeamMember);
-    const destination = hasExplicitRedirect ? redirectTarget : '/dashboard';
+    const destination = hasExplicitRedirect ? redirectTarget : defaultDestination;
     navigate(destination, { replace: true });
   };
 

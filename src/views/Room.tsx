@@ -24,6 +24,10 @@ import {
   UserAvatar,
 } from '../components/ui';
 
+const YouTubeSyncPanel = lazy(() => import('../components/room/YouTubeSyncPanel'));
+const ChromeSyncPanel = lazy(() => import('../components/room/ChromeSyncPanel'));
+const OnlineMoviesPanel = lazy(() => import('../components/room/OnlineMoviesPanel'));
+
 const YouTubeIcon: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
   <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
     <path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z" />
@@ -44,9 +48,6 @@ import {
 import { api, getUsername } from '../services/api';
 import { RoomSocketClient } from '../services/websocket';
 import { VideoPlayer } from '../components/VideoPlayer';
-const SharedBrowser = lazy(() =>
-  import('../components/SharedBrowser').then((m) => ({ default: m.SharedBrowser }))
-);
 import { RoomStatusBar } from '../components/room/RoomStatusBar';
 const LiveRoomMap = lazy(() =>
   import('../components/room/LiveRoomMap').then((m) => ({ default: m.LiveRoomMap }))
@@ -62,9 +63,21 @@ import {
   RoomJoinCoordinator,
 } from '../utils/roomAccess.ts';
 import {
+  consumePendingRoomHandoffGrant,
+  peekPendingRoomHandoffGrant,
+} from '../lib/desktopBridge';
+import { useNetMirrorFullscreen } from '../hooks/useNetMirrorFullscreen';
+import {
   shouldAcceptSyncSequence,
   shouldPreserveSelectedLocalVideo,
 } from '../utils/playbackSyncHelpers.ts';
+import { mergeYouTubeSyncSignal } from '../utils/youtubeSyncHelpers.ts';
+import { mergeOnlineMovieSyncSignal } from '../utils/onlineMoviesHelpers.ts';
+import {
+  isMovbeeDesktopApp,
+  mergeNetMirrorSyncSignal,
+  type NetMirrorWaitStatus,
+} from '../lib/desktopBridge';
 import { GoogleDriveBrowser } from '../components/media/GoogleDriveBrowser';
 import {
   GoogleDrivePlaybackProvider,
@@ -112,6 +125,10 @@ export const Room: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const roomCode = normalizeRoomCode(code);
+  const isDesktop = isMovbeeDesktopApp();
+  const { isAnyFullscreen: isDesktopNetMirrorFullscreen } = useNetMirrorFullscreen();
+  const hideRoomChromeForFullscreen = isDesktop && isDesktopNetMirrorFullscreen;
+  const exitDestination = isDesktop ? '/movies?server=2' : '/dashboard';
   const showToast = useToast();
 
   const username = getUsername() || '';
@@ -171,6 +188,16 @@ export const Room: React.FC = () => {
   const [clockOffsetMs, setClockOffsetMs] = useState<number>(0);
   const [socketRttMs, setSocketRttMs] = useState<number>(0);
   const [isSocketReconnecting, setIsSocketReconnecting] = useState<boolean>(false);
+  const [lastYouTubeSignalAction, setLastYouTubeSignalAction] = useState<string | null>(null);
+  const [lastOnlineMovieSignalAction, setLastOnlineMovieSignalAction] = useState<string | null>(null);
+  const [onlineMovieWaitStatus, setOnlineMovieWaitStatus] = useState<{
+    allReady: boolean;
+    waitingUsers: string[];
+    wasPlayingBeforeWait?: boolean;
+    members?: Array<{ username: string; ready: boolean; state: string; currentTime?: number }>;
+  } | null>(null);
+  const [lastNetMirrorSignalAction, setLastNetMirrorSignalAction] = useState<string | null>(null);
+  const [netmirrorWaitStatus, setNetmirrorWaitStatus] = useState<NetMirrorWaitStatus | null>(null);
   const hasConnectedWsOnceRef = useRef<boolean>(false);
   const [roomEnded, setRoomEnded] = useState<boolean>(false);
   const [syncState, setSyncState] = useState<{
@@ -216,16 +243,29 @@ export const Room: React.FC = () => {
   // UI state
   const [activeTab, setActiveTab] = useState<'chat' | 'members' | 'analytics' | 'map'>('chat');
   const initialModeParam = new URLSearchParams(location.search).get('mode');
-  const [workspaceMode, setWorkspaceMode] = useState<'video' | 'browser' | 'youtube'>(
-    initialModeParam === 'browser' || initialModeParam === 'youtube' ? initialModeParam : 'video'
+  const [workspaceMode, setWorkspaceMode] = useState<'video' | 'youtube' | 'chrome' | 'movies'>(
+    isDesktop
+      ? 'movies'
+      : initialModeParam === 'youtube' || initialModeParam === 'chrome'
+        ? initialModeParam
+        : initialModeParam === 'movies' || initialModeParam === 'netmirror'
+          ? 'movies'
+          : 'video'
   );
   useEffect(() => {
-    const mode = new URLSearchParams(location.search).get('mode');
-    if (mode === 'browser' || mode === 'youtube' || mode === 'video') {
-      setWorkspaceMode(mode);
+    if (isDesktop) {
+      if (workspaceMode !== 'movies') {
+        setWorkspaceMode('movies');
+      }
+      return;
     }
-  }, [location.search]);
-  const [browserFocusMode, setBrowserFocusMode] = useState(false);
+    const mode = new URLSearchParams(location.search).get('mode');
+    if (mode === 'video' || mode === 'youtube' || mode === 'chrome' || mode === 'movies') {
+      setWorkspaceMode(mode);
+    } else if (mode === 'netmirror') {
+      setWorkspaceMode('movies');
+    }
+  }, [isDesktop, location.search, workspaceMode]);
   const [roomJoined, setRoomJoined] = useState(false);
   const [joinPhase, setJoinPhase] = useState<'loading' | 'password_required' | 'not_found' | 'ended' | 'error' | 'joined'>('loading');
   const [roomPasswordInput, setRoomPasswordInput] = useState('');
@@ -727,19 +767,43 @@ export const Room: React.FC = () => {
     try {
       // Ensure MongoDB membership is recorded on backend BEFORE protected queries & WebSockets.
       // Creator bypasses room password via creatorId on POST /join; recent Dashboard form joins verify via GET /rooms/{code}.
+      const pendingGrant =
+        submittedPassword === undefined ? peekPendingRoomHandoffGrant(roomCode) : null;
       const useRecentJoinCheck =
-        submittedPassword === undefined && (isRoomJustJoined(roomCode) || silentRefresh);
+        submittedPassword === undefined && !pendingGrant && (isRoomJustJoined(roomCode) || silentRefresh);
       const joinedRoom = await joinCoordinatorRef.current.join(
         roomCode,
         submittedPassword,
-        (targetCode, pw) =>
-          useRecentJoinCheck ? api.getRoomDetails(targetCode) : api.joinRoom(targetCode, pw)
+        (targetCode, pw) => {
+          if (useRecentJoinCheck) {
+            return api.getRoomDetails(targetCode);
+          }
+          const grantToUse =
+            pw === undefined ? consumePendingRoomHandoffGrant(targetCode) : null;
+          return api.joinRoom(targetCode, pw, grantToUse || undefined);
+        }
       );
       if (isMountedCheck && !isMountedCheck()) return;
       if (!joinCoordinatorRef.current.canConnectSockets(roomCode)) return;
       clearRoomJustJoined(roomCode);
 
       setRoom(joinedRoom);
+      if (
+        !silentRefresh &&
+        !initialModeParam &&
+        (joinedRoom as any)?.youtubeSync &&
+        ((joinedRoom as any).youtubeSync.videoId || (joinedRoom as any).youtubeSync.playlistId) &&
+        !(joinedRoom as any)?.currentVideo
+      ) {
+        setWorkspaceMode('youtube');
+      } else if (
+        !silentRefresh &&
+        !initialModeParam &&
+        ((joinedRoom as any)?.onlineMovieSync?.tmdbId || (joinedRoom as any)?.netmirrorSync?.url) &&
+        !(joinedRoom as any)?.currentVideo
+      ) {
+        setWorkspaceMode('movies');
+      }
       setRoomEnded(false);
       setRoomPasswordInput('');
       setRoomPasswordError('');
@@ -866,6 +930,10 @@ export const Room: React.FC = () => {
     setRoom(null);
     setRoomJoined(false);
     setRoomEnded(false);
+    setOnlineMovieWaitStatus(null);
+    setLastOnlineMovieSignalAction(null);
+    setNetmirrorWaitStatus(null);
+    setLastNetMirrorSignalAction(null);
     selectedLocalVideoKeyRef.current = null;
     setRoomPasswordInput('');
     setRoomPasswordError('');
@@ -911,7 +979,49 @@ export const Room: React.FC = () => {
             const prevFile = prev.currentVideo?.driveFileId ? String(prev.currentVideo.driveFileId) : null;
             const nextId = fetched?.currentVideo?.id != null ? String(fetched.currentVideo.id) : null;
             const nextFile = fetched?.currentVideo?.driveFileId ? String(fetched.currentVideo.driveFileId) : null;
-            if (prevId === nextId && prevFile === nextFile) {
+            const prevNmRev = prev.netmirror?.revision ?? null;
+            const prevNmStatus = prev.netmirror?.status ?? null;
+            const nextNmRev = fetched?.netmirror?.revision ?? null;
+            const nextNmStatus = fetched?.netmirror?.status ?? null;
+            const prevYtRev = prev.youtubeSync?.revision ?? null;
+            const prevYtSeq = prev.youtubeSync?.syncSeq ?? null;
+            const prevYtPlaying = prev.youtubeSync?.playing ?? null;
+            const nextYtRev = fetched?.youtubeSync?.revision ?? null;
+            const nextYtSeq = fetched?.youtubeSync?.syncSeq ?? null;
+            const nextYtPlaying = fetched?.youtubeSync?.playing ?? null;
+            const prevMovieRev = prev.onlineMovieSync?.revision ?? null;
+            const prevMovieSeq = prev.onlineMovieSync?.syncSeq ?? null;
+            const prevMoviePlaying = prev.onlineMovieSync?.playing ?? null;
+            const prevMovieEp = prev.onlineMovieSync?.episodeNumber ?? null;
+            const nextMovieRev = fetched?.onlineMovieSync?.revision ?? null;
+            const nextMovieSeq = fetched?.onlineMovieSync?.syncSeq ?? null;
+            const nextMoviePlaying = fetched?.onlineMovieSync?.playing ?? null;
+            const nextMovieEp = fetched?.onlineMovieSync?.episodeNumber ?? null;
+            const prevNmSyncRev = prev.netmirrorSync?.revision ?? null;
+            const prevNmSyncSeq = prev.netmirrorSync?.syncSeq ?? null;
+            const prevNmSyncPlaying = prev.netmirrorSync?.playing ?? null;
+            const prevNmSyncUrl = prev.netmirrorSync?.url ?? null;
+            const nextNmSyncRev = fetched?.netmirrorSync?.revision ?? null;
+            const nextNmSyncSeq = fetched?.netmirrorSync?.syncSeq ?? null;
+            const nextNmSyncPlaying = fetched?.netmirrorSync?.playing ?? null;
+            const nextNmSyncUrl = fetched?.netmirrorSync?.url ?? null;
+            if (
+              prevId === nextId &&
+              prevFile === nextFile &&
+              prevNmRev === nextNmRev &&
+              prevNmStatus === nextNmStatus &&
+              prevYtRev === nextYtRev &&
+              prevYtSeq === nextYtSeq &&
+              prevYtPlaying === nextYtPlaying &&
+              prevMovieRev === nextMovieRev &&
+              prevMovieSeq === nextMovieSeq &&
+              prevMoviePlaying === nextMoviePlaying &&
+              prevMovieEp === nextMovieEp &&
+              prevNmSyncRev === nextNmSyncRev &&
+              prevNmSyncSeq === nextNmSyncSeq &&
+              prevNmSyncPlaying === nextNmSyncPlaying &&
+              prevNmSyncUrl === nextNmSyncUrl
+            ) {
               return prev;
             }
             if (nextFile && nextFile !== seededDriveFileIdRef.current) {
@@ -955,6 +1065,27 @@ export const Room: React.FC = () => {
             if (viewerWaitTimeoutRef.current) clearTimeout(viewerWaitTimeoutRef.current);
             setIsWaitingForViewers(false);
           }
+          return;
+        }
+        if (msg.type === 'MOVIE_WAIT_STATUS') {
+          setOnlineMovieWaitStatus({
+            allReady: Boolean(msg.allReady),
+            waitingUsers: Array.isArray(msg.waitingUsers) ? msg.waitingUsers.map(String) : [],
+            wasPlayingBeforeWait: Boolean(msg.wasPlayingBeforeWait),
+            members: Array.isArray(msg.members) ? msg.members : [],
+          });
+          return;
+        }
+        if (msg.type === 'NETMIRROR_WAIT_STATUS') {
+          setNetmirrorWaitStatus({
+            type: 'NETMIRROR_WAIT_STATUS',
+            roomCode: String(msg.roomCode || roomCode),
+            revision: Number(msg.revision || 1),
+            allReady: Boolean(msg.allReady),
+            waitingUsers: Array.isArray(msg.waitingUsers) ? msg.waitingUsers.map(String) : [],
+            wasPlayingBeforeWait: Boolean(msg.wasPlayingBeforeWait),
+            members: Array.isArray(msg.members) ? msg.members : [],
+          });
           return;
         }
         if (msg.action === 'CHANGE_VIDEO' || msg.action === 'VIDEO_SELECTED') {
@@ -1007,6 +1138,133 @@ export const Room: React.FC = () => {
         // Only the participant who requested SYNC_STATE should apply it; never rewind/interrupt other watchers.
         if (msg.action === 'SYNC_STATE' && msg.targetUsername && username && msg.targetUsername !== username) {
           return;
+        }
+        if (
+          msg.action === 'YT_LOAD' ||
+          msg.action === 'YT_CLEAR' ||
+          msg.action === 'YT_PLAY' ||
+          msg.action === 'YT_PAUSE' ||
+          msg.action === 'YT_SEEK' ||
+          msg.action === 'YT_RATE' ||
+          msg.action === 'YT_HEARTBEAT' ||
+          msg.action === 'EXTERNAL_SITE_SYNC'
+        ) {
+          setLastYouTubeSignalAction(msg.action);
+          setRoom((prev: any) =>
+            prev
+              ? {
+                  ...prev,
+                  youtubeSync: mergeYouTubeSyncSignal(prev.youtubeSync ?? null, msg),
+                }
+              : prev
+          );
+          return;
+        }
+        if (
+          msg.action === 'MOVIE_LOAD' ||
+          msg.action === 'MOVIE_CLEAR' ||
+          msg.action === 'MOVIE_PLAY' ||
+          msg.action === 'MOVIE_PAUSE' ||
+          msg.action === 'MOVIE_SEEK' ||
+          msg.action === 'MOVIE_RATE' ||
+          msg.action === 'MOVIE_HEARTBEAT'
+        ) {
+          if (msg.action === 'MOVIE_LOAD' || msg.action === 'MOVIE_CLEAR') {
+            setOnlineMovieWaitStatus(null);
+          }
+          setLastOnlineMovieSignalAction(msg.action);
+          setRoom((prev: any) =>
+            prev
+              ? {
+                  ...prev,
+                  onlineMovieSync: mergeOnlineMovieSyncSignal(prev.onlineMovieSync ?? null, msg),
+                }
+              : prev
+          );
+          return;
+        }
+        if (
+          msg.action === 'NETMIRROR_NAVIGATE' ||
+          msg.action === 'NETMIRROR_CLEAR' ||
+          msg.action === 'NETMIRROR_PLAY' ||
+          msg.action === 'NETMIRROR_PAUSE' ||
+          msg.action === 'NETMIRROR_SEEK' ||
+          msg.action === 'NETMIRROR_RATE' ||
+          msg.action === 'NETMIRROR_HEARTBEAT'
+        ) {
+          if (msg.action === 'NETMIRROR_NAVIGATE' || msg.action === 'NETMIRROR_CLEAR') {
+            setNetmirrorWaitStatus(null);
+          }
+          setLastNetMirrorSignalAction(msg.action);
+          setRoom((prev: any) =>
+            prev
+              ? {
+                  ...prev,
+                  netmirrorSync: mergeNetMirrorSyncSignal(prev.netmirrorSync ?? null, msg),
+                }
+              : prev
+          );
+          if (msg.action === 'NETMIRROR_NAVIGATE') {
+            setWorkspaceMode('movies');
+          }
+          return;
+        }
+        if (
+          msg.action === 'SYNC_STATE' &&
+          ('youtubeSync' in msg || 'onlineMovieSync' in msg || 'netmirrorSync' in msg)
+        ) {
+          if ('youtubeSync' in msg) {
+            setLastYouTubeSignalAction('SYNC_STATE');
+          }
+          if ('onlineMovieSync' in msg) {
+            setLastOnlineMovieSignalAction('SYNC_STATE');
+            if ('movieWaitStatus' in msg) {
+              setOnlineMovieWaitStatus(msg.movieWaitStatus ?? null);
+            }
+          }
+          if ('netmirrorSync' in msg) {
+            setLastNetMirrorSignalAction('SYNC_STATE');
+            if ('netmirrorWaitStatus' in msg) {
+              setNetmirrorWaitStatus(msg.netmirrorWaitStatus ?? null);
+            }
+          }
+          setRoom((prev: any) =>
+            prev
+              ? {
+                  ...prev,
+                  ...('youtubeSync' in msg
+                    ? {
+                        youtubeSync: msg.youtubeSync
+                          ? mergeYouTubeSyncSignal(prev.youtubeSync ?? null, {
+                              action: 'SYNC_STATE',
+                              ...msg.youtubeSync,
+                            })
+                          : null,
+                      }
+                    : {}),
+                  ...('onlineMovieSync' in msg
+                    ? {
+                        onlineMovieSync: msg.onlineMovieSync
+                          ? mergeOnlineMovieSyncSignal(prev.onlineMovieSync ?? null, {
+                              action: 'SYNC_STATE',
+                              ...msg.onlineMovieSync,
+                            })
+                          : null,
+                      }
+                    : {}),
+                  ...('netmirrorSync' in msg
+                    ? {
+                        netmirrorSync: msg.netmirrorSync
+                          ? mergeNetMirrorSyncSignal(prev.netmirrorSync ?? null, {
+                              action: 'SYNC_STATE',
+                              ...msg.netmirrorSync,
+                            })
+                          : null,
+                      }
+                    : {}),
+                }
+              : prev
+          );
         }
         if (msg.action === 'SYNC_STATE' || msg.action === 'TIME_HEARTBEAT') {
           const incomingMediaId = msg.mediaId != null ? String(msg.mediaId) : null;
@@ -1152,6 +1410,68 @@ export const Room: React.FC = () => {
               : prev
           );
         }
+        if (evt.type === 'ROOM_NETMIRROR_UPDATED') {
+          const nextNm = (evt as any).netmirror ?? null;
+          setRoom((prev: any) =>
+            prev
+              ? {
+                  ...prev,
+                  netmirror: nextNm,
+                }
+              : prev
+          );
+        }
+        if (evt.type === 'ROOM_ONLINE_MOVIE_UPDATED') {
+          const nextMs = (evt as any).onlineMovieSync ?? null;
+          if (!nextMs?.tmdbId) {
+            setOnlineMovieWaitStatus(null);
+          }
+          setLastOnlineMovieSignalAction(nextMs ? 'MOVIE_LOAD' : 'MOVIE_CLEAR');
+          setRoom((prev: any) =>
+            prev
+              ? {
+                  ...prev,
+                  onlineMovieSync: nextMs,
+                }
+              : prev
+          );
+          if (nextMs?.tmdbId) {
+            setWorkspaceMode('movies');
+          }
+        }
+        if (evt.type === 'ROOM_NETMIRROR_SYNC_UPDATED') {
+          const nextNmSync = (evt as any).netmirrorSync ?? null;
+          if (!nextNmSync?.url) {
+            setNetmirrorWaitStatus(null);
+          }
+          setLastNetMirrorSignalAction(nextNmSync ? 'NETMIRROR_NAVIGATE' : 'NETMIRROR_CLEAR');
+          setRoom((prev: any) =>
+            prev
+              ? {
+                  ...prev,
+                  netmirrorSync: nextNmSync,
+                }
+              : prev
+          );
+          if (nextNmSync?.url) {
+            setWorkspaceMode('movies');
+          }
+        }
+        if (evt.type === 'ROOM_YOUTUBE_UPDATED') {
+          const nextYt = (evt as any).youtubeSync ?? null;
+          setLastYouTubeSignalAction(nextYt ? 'YT_LOAD' : 'YT_CLEAR');
+          setRoom((prev: any) =>
+            prev
+              ? {
+                  ...prev,
+                  youtubeSync: nextYt,
+                }
+              : prev
+          );
+          if (nextYt?.videoId || nextYt?.playlistId) {
+            setWorkspaceMode('youtube');
+          }
+        }
         if (evt.type === 'ROOM_LOCATION_SHARING_DISABLED' || evt.type === 'ROOM_MEMBER_LEFT') {
           if (evt.targetUsername) {
             setViewerLocations((prev) => {
@@ -1174,7 +1494,7 @@ export const Room: React.FC = () => {
             stopGeolocationTracking();
             setLocationSharingEnabled(false);
             socketClientRef.current?.disconnect();
-            navigate('/dashboard');
+            navigate(exitDestination);
             return;
           }
           if (selectedParticipantUsername === evt.targetUsername) {
@@ -1260,7 +1580,7 @@ export const Room: React.FC = () => {
         stopGeolocationTracking();
         setLocationSharingEnabled(false);
         socketClientRef.current?.disconnect();
-        navigate('/dashboard');
+        navigate(exitDestination);
       },
     });
 
@@ -1696,7 +2016,7 @@ export const Room: React.FC = () => {
       // Proceed cleanly to dashboard even if backend already closed the session
     }
     socketClientRef.current?.disconnect();
-    navigate('/dashboard');
+    navigate(exitDestination);
   };
 
   const handleConfirmEndSession = async () => {
@@ -1712,7 +2032,7 @@ export const Room: React.FC = () => {
       socketClientRef.current?.disconnect();
       setEndingSession(false);
       setShowEndSessionConfirm(false);
-      navigate('/dashboard');
+      navigate(exitDestination);
     }
   };
 
@@ -2783,65 +3103,6 @@ export const Room: React.FC = () => {
     );
   };
 
-  const isBrowserFocus = (workspaceMode === 'browser' || workspaceMode === 'youtube') && browserFocusMode;
-
-  useEffect(() => {
-    const rootEl = roomRootRef.current;
-    const handleFullscreenChange = () => {
-      // Distinguish Movbee Shared Browser app fullscreen from inner HTML5 VideoPlayer fullscreen
-      const fsEl = document.fullscreenElement;
-      if (!fsEl) {
-        setBrowserFocusMode(false);
-        return;
-      }
-      const isVideoFs = Boolean(
-        fsEl.tagName === 'VIDEO' ||
-        fsEl.classList?.contains('video-js') ||
-        fsEl.closest?.('.video-player-container') ||
-        fsEl.getAttribute?.('data-video-player') === 'true'
-      );
-      if (isVideoFs) {
-        setBrowserFocusMode(false);
-        return;
-      }
-      const isBrowserFs = Boolean(
-        fsEl === roomRootRef.current ||
-        roomRootRef.current?.contains(fsEl) ||
-        fsEl === document.documentElement ||
-        fsEl === document.body
-      );
-      setBrowserFocusMode(isBrowserFs);
-    };
-    document.addEventListener('fullscreenchange', handleFullscreenChange);
-    return () => {
-      document.removeEventListener('fullscreenchange', handleFullscreenChange);
-      if (rootEl && document.fullscreenElement === rootEl) {
-        document.exitFullscreen().catch(() => {});
-      }
-    };
-  }, []);
-
-  const handleToggleBrowserFullscreen = React.useCallback(() => {
-    if (document.fullscreenElement) {
-      setBrowserFocusMode(false);
-      document.exitFullscreen().catch(() => {});
-      return;
-    }
-    const target = roomRootRef.current || document.documentElement;
-    if (target && typeof target.requestFullscreen === 'function') {
-      target.requestFullscreen().catch(() => {});
-    }
-  }, []);
-
-  useEffect(() => {
-    if (workspaceMode === 'video' && browserFocusMode) {
-      setBrowserFocusMode(false);
-      if (roomRootRef.current && document.fullscreenElement === roomRootRef.current) {
-        document.exitFullscreen().catch(() => {});
-      }
-    }
-  }, [workspaceMode, browserFocusMode]);
-
   if (joinPhase !== 'joined') {
     return (
       <div className="min-h-screen bg-[var(--mb-bg-canvas)] text-[var(--mb-text-primary)] flex flex-col items-center justify-center p-4 sm:p-6">
@@ -2892,10 +3153,10 @@ export const Room: React.FC = () => {
                 <Button
                   type="button"
                   variant="secondary"
-                  onClick={() => navigate('/dashboard')}
+                  onClick={() => navigate(exitDestination)}
                 >
                   <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-                  Dashboard
+                  {isDesktop ? 'Online Movies' : 'Dashboard'}
                 </Button>
                 <Button
                   type="submit"
@@ -2931,10 +3192,10 @@ export const Room: React.FC = () => {
                   <Button
                     type="button"
                     variant="secondary"
-                    onClick={() => navigate('/dashboard')}
+                    onClick={() => navigate(exitDestination)}
                   >
                     <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-                    Back to Dashboard
+                    {isDesktop ? 'Back to Online Movies' : 'Back to Dashboard'}
                   </Button>
                 </div>
               }
@@ -2948,25 +3209,31 @@ export const Room: React.FC = () => {
   return (
     <div
       ref={roomRootRef}
-      className={`mb-app-shell ${
-        isBrowserFocus
-          ? 'h-dvh w-screen overflow-hidden'
-          : 'min-h-screen lg:h-screen lg:overflow-hidden'
-      } bg-[var(--mb-bg-canvas)] text-[var(--mb-text-primary)] flex flex-col`}
+      className={
+        hideRoomChromeForFullscreen
+          ? 'mb-app-shell h-screen w-screen overflow-hidden bg-black flex flex-col'
+          : 'mb-app-shell min-h-screen lg:h-screen lg:overflow-hidden bg-[var(--mb-bg-canvas)] text-[var(--mb-text-primary)] flex flex-col'
+      }
     >
-      {/* Header (hidden in Shared Browser Focus Mode to maximize browser workspace) */}
-      {!isBrowserFocus && (
+      {/* Header */}
+        {!hideRoomChromeForFullscreen && (
         <header className="min-h-14 px-4 sm:px-5 py-2.5 bg-[var(--mb-bg-nav)] border-b border-[var(--mb-border-subtle)] flex flex-wrap justify-between items-center gap-3 z-40">
           <div className="flex items-center gap-3 min-w-0">
-            <button
-              type="button"
-              onClick={() => navigate('/dashboard')}
-              title="Back to Movbee Home"
-              aria-label="Back to Movbee Home"
-              className="rounded-lg hover:bg-[var(--mb-bg-elevated)] p-1 transition-colors"
-            >
-              <BrandLogo size="sm" showText={false} showTagline={false} />
-            </button>
+            {isDesktop ? (
+              <div className="rounded-lg p-1" aria-label="Movbee Desktop Room">
+                <BrandLogo size="sm" showText={false} showTagline={false} />
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => navigate('/dashboard')}
+                title="Back to Movbee Home"
+                aria-label="Back to Movbee Home"
+                className="rounded-lg hover:bg-[var(--mb-bg-elevated)] p-1 transition-colors"
+              >
+                <BrandLogo size="sm" showText={false} showTagline={false} />
+              </button>
+            )}
             <div className="min-w-0">
               <h1 className="text-sm sm:text-base font-semibold text-[var(--mb-text-primary)] leading-tight truncate">
                 {room ? room.name : 'Movbee Watchroom'}
@@ -3035,8 +3302,16 @@ export const Room: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {isDesktop && username && (
+              <span
+                data-testid="desktop-room-user-badge"
+                className="inline-flex items-center px-2.5 py-1 rounded-lg border border-[var(--mb-border-subtle)] bg-[var(--mb-bg-surface)] text-xs font-medium text-[var(--mb-text-secondary)]"
+              >
+                @{username}
+              </span>
+            )}
             <ThemeToggleButton />
-            {isRoomAdmin && (
+            {!isDesktop && isRoomAdmin && (
               <>
                 <Button
                   type="button"
@@ -3074,7 +3349,7 @@ export const Room: React.FC = () => {
                 </Button>
               </>
             )}
-            {hasRoomFullAccess && (
+            {!isDesktop && hasRoomFullAccess && (
               <Button
                 type="button"
                 variant="primary"
@@ -3096,9 +3371,9 @@ export const Room: React.FC = () => {
             </Button>
           </div>
         </header>
-      )}
+        )}
 
-      {!isBrowserFocus && roomJoined && (
+      {roomJoined && !hideRoomChromeForFullscreen && (
         <RoomStatusBar
           statusCounts={roomStatusCounts}
           onOpenParticipantsList={() => setActiveTab('members')}
@@ -3107,44 +3382,54 @@ export const Room: React.FC = () => {
 
       {/* Main Content */}
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
-        {/* Left: Watch View (Video / Shared Browser / YouTube) OR Dedicated Live Map View */}
+        {/* Left: Watch Video / YouTube / Chrome Sync / Online Movies */}
         <div
           className={
-            isBrowserFocus
-              ? 'flex-1 min-h-0 p-0 flex flex-col overflow-hidden'
+            hideRoomChromeForFullscreen
+              ? 'flex-1 min-h-0 p-0 m-0 flex flex-col overflow-hidden'
               : 'flex-1 min-h-0 p-4 sm:p-6 flex flex-col gap-5 overflow-y-auto'
           }
         >
           <>
-              {!isBrowserFocus && (
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <SegmentedControl
-                    label="Room workspace mode"
-                    size="md"
-                    value={workspaceMode}
-                    onChange={(next) => {
-                      if (next === 'video' || next === 'browser' || next === 'youtube') {
-                        setWorkspaceMode(next);
-                      }
-                    }}
-                  >
-                    <SegmentedControlItem
-                      value="video"
-                      label="Watch Video"
-                      icon={<Tv className="w-4 h-4" aria-hidden="true" />}
-                    />
-                    <SegmentedControlItem
-                      value="browser"
-                      label="Shared Browser"
-                      icon={<Globe className="w-4 h-4" aria-hidden="true" />}
-                    />
-                    <SegmentedControlItem
-                      value="youtube"
-                      label="YouTube"
-                      icon={<YouTubeIcon className="w-4 h-4" />}
-                    />
-                  </SegmentedControl>
-                </div>
+              {!isDesktop && (
+              <div className="flex flex-wrap items-center justify-between gap-3 max-w-full overflow-x-auto pb-0.5">
+                <SegmentedControl
+                  label="Room workspace mode"
+                  size="md"
+                  value={workspaceMode}
+                  onChange={(next) => {
+                    if (
+                      next === 'video' ||
+                      next === 'youtube' ||
+                      next === 'chrome' ||
+                      next === 'movies'
+                    ) {
+                      setWorkspaceMode(next);
+                    }
+                  }}
+                >
+                  <SegmentedControlItem
+                    value="video"
+                    label="Watch Video"
+                    icon={<Tv className="w-4 h-4" aria-hidden="true" />}
+                  />
+                  <SegmentedControlItem
+                    value="youtube"
+                    label="YouTube"
+                    icon={<YouTubeIcon className="w-4 h-4" />}
+                  />
+                  <SegmentedControlItem
+                    value="chrome"
+                    label="Chrome Sync"
+                    icon={<Globe className="w-4 h-4" aria-hidden="true" />}
+                  />
+                  <SegmentedControlItem
+                    value="movies"
+                    label="Online Movies"
+                    icon={<Clapperboard className="w-4 h-4" aria-hidden="true" />}
+                  />
+                </SegmentedControl>
+              </div>
               )}
 
               <div className={workspaceMode !== 'video' ? 'flex-1 flex flex-col min-h-0' : undefined}>
@@ -3154,25 +3439,52 @@ export const Room: React.FC = () => {
                   <Suspense
                     fallback={
                       <div className="flex-1 flex items-center justify-center p-6 text-sm text-[var(--mb-text-muted)]">
-                        Connecting collaborative browser...
+                        Loading room workspace...
                       </div>
                     }
                   >
-                    <SharedBrowser
-                      key={workspaceMode === 'youtube' ? 'youtube-workspace' : 'shared-browser-workspace'}
-                      roomCode={roomCode}
-                      username={username}
-                      hostUsername={room?.creator?.username || ''}
-                      participants={participants}
-                      isRoomAdmin={isRoomAdmin}
-                      hasRoomFullAccess={hasRoomFullAccess}
-                      sessionScope={workspaceMode === 'youtube' ? 'youtube' : 'shared'}
-                      onCloseSession={
-                        workspaceMode === 'youtube' ? () => setWorkspaceMode('browser') : undefined
-                      }
-                      focusMode={browserFocusMode}
-                      onToggleFocusMode={handleToggleBrowserFullscreen}
-                    />
+                    {workspaceMode === 'youtube' ? (
+                      <YouTubeSyncPanel
+                        roomCode={roomCode}
+                        youtubeSync={room?.youtubeSync ?? null}
+                        lastSignalAction={lastYouTubeSignalAction}
+                        clockOffsetMs={clockOffsetMs}
+                        isRoomAdmin={isRoomAdmin}
+                        onRoomUpdated={(updatedRoom) => setRoom(updatedRoom)}
+                        onSendYouTubeSync={(params) => socketClientRef.current?.sendYouTubeSync(params)}
+                        onRequestRoomSync={() => socketClientRef.current?.sendSyncRequest()}
+                      />
+                    ) : workspaceMode === 'chrome' ? (
+                      <ChromeSyncPanel roomCode={roomCode} isRoomAdmin={isRoomAdmin} />
+                    ) : (
+                      <OnlineMoviesPanel
+                        roomCode={roomCode}
+                        onlineMovieSync={room?.onlineMovieSync ?? null}
+                        onlineMovieWaitStatus={onlineMovieWaitStatus}
+                        lastSignalAction={lastOnlineMovieSignalAction}
+                        netmirrorSync={room?.netmirrorSync ?? null}
+                        netmirrorWaitStatus={netmirrorWaitStatus}
+                        lastNetMirrorSignalAction={lastNetMirrorSignalAction}
+                        clockOffsetMs={clockOffsetMs}
+                        currentUsername={username}
+                        isRoomAdmin={isRoomAdmin}
+                        roomMembers={roomMembers}
+                        onRoomUpdated={(updatedRoom) => setRoom(updatedRoom)}
+                        onSendOnlineMovieSync={(params) =>
+                          socketClientRef.current?.sendOnlineMovieSync(params)
+                        }
+                        onSendOnlineMovieReadiness={(params) =>
+                          socketClientRef.current?.sendOnlineMovieReadiness(params)
+                        }
+                        onSendNetMirrorSync={(params) =>
+                          socketClientRef.current?.sendNetMirrorSync(params)
+                        }
+                        onSendNetMirrorReadiness={(params) =>
+                          socketClientRef.current?.sendNetMirrorReadiness(params)
+                        }
+                        onRequestRoomSync={() => socketClientRef.current?.sendSyncRequest()}
+                      />
+                    )}
                   </Suspense>
                 ) : null}
               </div>
@@ -3180,7 +3492,7 @@ export const Room: React.FC = () => {
         </div>
 
         {/* Right: Tabbed Sidebar backed by Astryx TabList */}
-        {!isBrowserFocus && (
+          {!hideRoomChromeForFullscreen && (
           <aside className="w-full lg:w-[360px] xl:w-[388px] shrink-0 bg-[var(--mb-bg-sidebar)] border-t lg:border-t-0 lg:border-l border-[var(--mb-border-subtle)] flex flex-col h-[500px] lg:h-full">
             <div className="px-2 pt-1.5 bg-[var(--mb-bg-nav)] border-b border-[var(--mb-border-subtle)]">
               <TabList
@@ -3690,7 +4002,7 @@ export const Room: React.FC = () => {
               </AnimatePresence>
             </div>
           </aside>
-        )}
+          )}
       </div>
 
       {/* Native Accessible Select Video Modal */}

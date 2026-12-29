@@ -55,6 +55,11 @@ export default defineConfig({
         ws: true,
         changeOrigin: true,
       },
+      "/nm": {
+        target: BACKEND_TARGET,
+        changeOrigin: true,
+        rewrite: (path) => path,
+      },
     },
   },
 });

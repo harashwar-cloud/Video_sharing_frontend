@@ -20,9 +20,52 @@ import type {
   DrivePlaybackSession,
   DriveVideoItem,
 } from '../utils/googleDriveHelpers.ts';
+import type {
+  ExternalWebsiteAllowlistResponse,
+  ExternalWebsiteState,
+} from '../utils/externalWebsiteHelpers.ts';
+import type { YouTubeSyncState } from '../utils/youtubeSyncHelpers.ts';
+import type {
+  OnlineMovieMediaType,
+  OnlineMoviesConfig,
+  OnlineMovieSyncState,
+  ResolvedMovieSourcesBundle,
+  TmdbGenre,
+  TmdbHomeFeed,
+  TmdbMovieDetails,
+  TmdbPaginatedCards,
+  TmdbSeasonDetails,
+  TmdbTvDetails,
+} from '../utils/onlineMoviesHelpers.ts';
+import type {
+  DesktopHandoffCreateResponse,
+  DesktopHandoffExchangeResponse,
+  NetMirrorRoomSyncState,
+} from '../lib/desktopBridge.ts';
 
-const API_ORIGIN = normalizeMediaApiOrigin(import.meta.env?.VITE_API_URL);
+export type {
+  ExternalWebsiteAllowlistResponse,
+  ExternalWebsiteState,
+  OnlineMoviesConfig,
+  OnlineMovieSyncState,
+  YouTubeSyncState,
+};
+
+export const API_ORIGIN = normalizeMediaApiOrigin(import.meta.env?.VITE_API_URL);
 const API_BASE_URL = `${API_ORIGIN}/api`;
+
+/** Route a provider embed URL through the backend ad-stripping proxy.
+ *  The proxy is served at the real /embed/{provider}/{type}/{id} path so
+ *  the player JS sees the correct window.location.pathname. Iframes
+ *  cannot set an Authorization header, so the JWT travels as ?token=. */
+export const embedProxyUrl = (rawUrl: string): string => {
+  const parsed = new URL(rawUrl);
+  const provider = parsed.hostname.includes('codespecters') ? 'nexstream' : 'vidsrc';
+  const token = getToken();
+  const qs = new URLSearchParams(parsed.search);
+  if (token) qs.set('token', token);
+  return `${API_ORIGIN}/embed/${provider}${parsed.pathname}?${qs.toString()}`;
+};
 const DEFAULT_REQUEST_TIMEOUT_MS = 45000;
 const UPLOAD_REQUEST_TIMEOUT_MS = 120000;
 
@@ -32,11 +75,36 @@ export interface RoomCreatorSummary {
   role: string;
 }
 
+export type NetMirrorStatus = 'available_embeddable' | 'blocked_by_headers' | 'unavailable';
+
+export interface NetMirrorState {
+  url: string;
+  domain: string;
+  status: NetMirrorStatus;
+  reachable: boolean;
+  embeddable: boolean;
+  dnsResolved: boolean;
+  httpsReachable: boolean;
+  httpStatus: number | null;
+  officialEmbeddingPermitted: boolean;
+  reason: string;
+  blockReason?: string | null;
+  updatedBy?: string | null;
+  updatedAt?: string | null;
+  checkedAtMs: number;
+  revision: number;
+}
+
 export interface RoomSummary {
   id: string;
   name: string;
   code: string;
   currentVideo: any | null;
+  externalWebsite?: ExternalWebsiteState | null;
+  netmirror?: NetMirrorState | null;
+  netmirrorSync?: NetMirrorRoomSyncState | null;
+  youtubeSync?: YouTubeSyncState | null;
+  onlineMovieSync?: OnlineMovieSyncState | null;
   creator: RoomCreatorSummary | null;
   isPasswordProtected?: boolean;
   chatLocked?: boolean;
@@ -534,6 +602,16 @@ export const api = {
     request('/auth/login', { method: 'POST', body: JSON.stringify(body) }),
   getCurrentUser: (): Promise<UserProfileResponse> =>
     request('/auth/me'),
+  createDesktopHandoff: (nextPath: string): Promise<DesktopHandoffCreateResponse> =>
+    request('/auth/desktop-handoff', {
+      method: 'POST',
+      body: JSON.stringify({ nextPath }),
+    }),
+  exchangeDesktopHandoff: (code: string): Promise<DesktopHandoffExchangeResponse> =>
+    request('/auth/desktop-handoff/exchange', {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    }),
   register: (body: {
     fullName?: string;
     username: string;
@@ -743,12 +821,16 @@ export const api = {
       body: JSON.stringify(password ? { name, password } : { name }),
     }),
   getRooms: (): Promise<RoomSummary[]> => request('/rooms'),
-  joinRoom: (code: string, password?: string): Promise<RoomSummary> => {
+  joinRoom: (code: string, password?: string, handoffGrant?: string): Promise<RoomSummary> => {
     const normalizedCode = normalizeRoomCode(code);
     const hasPw = typeof password === 'string' && password.length > 0;
+    const hasGrant = typeof handoffGrant === 'string' && handoffGrant.length > 0;
+    const payload: Record<string, string> = {};
+    if (hasPw) payload.password = password;
+    if (hasGrant) payload.handoffGrant = handoffGrant;
     return request(`/rooms/join/${encodeURIComponent(normalizedCode)}`, {
       method: 'POST',
-      ...(hasPw ? { body: JSON.stringify({ password }) } : {}),
+      ...(hasPw || hasGrant ? { body: JSON.stringify(payload) } : {}),
     });
   },
   getRoomDetails: (code: string): Promise<RoomSummary> =>
@@ -857,6 +939,221 @@ export const api = {
     request(`/rooms/${encodeURIComponent(normalizeRoomCode(code))}`, {
       method: 'PATCH',
       body: JSON.stringify(body),
+    }),
+
+  getExternalWebsiteAllowlist: (): Promise<ExternalWebsiteAllowlistResponse> =>
+    request('/external-websites/allowlist'),
+
+  setRoomExternalWebsite: (
+    code: string,
+    body: { url: string; title?: string }
+  ): Promise<RoomSummary> =>
+    request(`/rooms/${encodeURIComponent(normalizeRoomCode(code))}/external-website`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+
+  clearRoomExternalWebsite: (code: string): Promise<RoomSummary> =>
+    request(`/rooms/${encodeURIComponent(normalizeRoomCode(code))}/external-website`, {
+      method: 'DELETE',
+    }),
+
+  getRoomNetMirror: (code: string): Promise<{ roomCode: string; netmirror: NetMirrorState | null }> =>
+    request(`/rooms/${encodeURIComponent(normalizeRoomCode(code))}/netmirror`),
+
+  setRoomNetMirror: (code: string, url: string = 'https://netmirror.gold/'): Promise<RoomSummary> =>
+    request(`/rooms/${encodeURIComponent(normalizeRoomCode(code))}/netmirror`, {
+      method: 'PUT',
+      body: JSON.stringify({ url }),
+    }),
+
+  recheckRoomNetMirror: (code: string): Promise<RoomSummary> =>
+    request(`/rooms/${encodeURIComponent(normalizeRoomCode(code))}/netmirror/recheck`, {
+      method: 'POST',
+    }),
+
+  clearRoomNetMirror: (code: string): Promise<RoomSummary> =>
+    request(`/rooms/${encodeURIComponent(normalizeRoomCode(code))}/netmirror`, {
+      method: 'DELETE',
+    }),
+
+  getRoomYouTube: (code: string): Promise<{ roomCode: string; youtubeSync: YouTubeSyncState | null }> =>
+    request(`/rooms/${encodeURIComponent(normalizeRoomCode(code))}/youtube`),
+
+  setRoomYouTube: (
+    code: string,
+    body: { url: string; title?: string }
+  ): Promise<RoomSummary> =>
+    request(`/rooms/${encodeURIComponent(normalizeRoomCode(code))}/youtube`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+
+  clearRoomYouTube: (code: string): Promise<RoomSummary> =>
+    request(`/rooms/${encodeURIComponent(normalizeRoomCode(code))}/youtube`, {
+      method: 'DELETE',
+    }),
+
+  // Native Online Movies (TMDB Catalog Proxy + Authorized Playback Providers)
+  getOnlineMoviesConfig: (): Promise<OnlineMoviesConfig> => request('/movies/config'),
+
+  getOnlineMoviesHome: (params?: { language?: string; region?: string }): Promise<TmdbHomeFeed> => {
+    const qs = new URLSearchParams();
+    if (params?.language) qs.set('language', params.language);
+    if (params?.region) qs.set('region', params.region);
+    const tail = qs.toString() ? `?${qs.toString()}` : '';
+    return request(`/movies/home${tail}`);
+  },
+
+  getOnlineMoviesGenres: (
+    language?: string
+  ): Promise<{ movie: TmdbGenre[]; tv: TmdbGenre[]; all: TmdbGenre[] }> => {
+    const tail = language ? `?language=${encodeURIComponent(language)}` : '';
+    return request(`/movies/genres${tail}`);
+  },
+
+  discoverOnlineMovies: (params: {
+    category: string;
+    genreId?: number | null;
+    sortBy?: string;
+    page?: number;
+    language?: string;
+    region?: string;
+  }): Promise<TmdbPaginatedCards> => {
+    const qs = new URLSearchParams();
+    qs.set('category', params.category);
+    if (params.genreId) qs.set('genreId', String(params.genreId));
+    if (params.sortBy) qs.set('sortBy', params.sortBy);
+    if (params.page) qs.set('page', String(params.page));
+    if (params.language) qs.set('language', params.language);
+    if (params.region) qs.set('region', params.region);
+    return request(`/movies/discover?${qs.toString()}`);
+  },
+
+  searchOnlineMovies: (params: {
+    q: string;
+    mediaType?: 'all' | 'movie' | 'tv';
+    page?: number;
+    language?: string;
+  }): Promise<TmdbPaginatedCards> => {
+    const qs = new URLSearchParams();
+    qs.set('q', params.q);
+    if (params.mediaType) qs.set('mediaType', params.mediaType);
+    if (params.page) qs.set('page', String(params.page));
+    if (params.language) qs.set('language', params.language);
+    return request(`/movies/search?${qs.toString()}`);
+  },
+
+  searchNetMirror: (params: {
+    q: string;
+    mediaType?: 'all' | 'movie' | 'tv';
+    limit?: number;
+    signal?: AbortSignal;
+  }): Promise<{
+    provider: string;
+    query: string;
+    mediaType: 'all' | 'movie' | 'tv';
+    count: number;
+    cached: boolean;
+    results: Array<{
+      id: number | null;
+      imdb_id: string | null;
+      title: string;
+      media_type: 'movie' | 'tv';
+      type: string;
+      release_date: number | null;
+      vote_average: number | null;
+      backdrop_path: string | null;
+    }>;
+  }> => {
+    const qs = new URLSearchParams();
+    qs.set('q', params.q);
+    if (params.mediaType) qs.set('mediaType', params.mediaType);
+    if (params.limit) qs.set('limit', String(params.limit));
+    return request(`/netmirror/search?${qs.toString()}`, { signal: params.signal });
+  },
+
+  getOnlineMovieDetails: (tmdbId: number): Promise<TmdbMovieDetails> =>
+    request(`/movies/movie/${encodeURIComponent(String(tmdbId))}`),
+
+  getOnlineTvDetails: (tmdbId: number): Promise<TmdbTvDetails> =>
+    request(`/movies/tv/${encodeURIComponent(String(tmdbId))}`),
+
+  getOnlineTvSeason: (tmdbId: number, seasonNumber: number): Promise<TmdbSeasonDetails> =>
+    request(
+      `/movies/tv/${encodeURIComponent(String(tmdbId))}/season/${encodeURIComponent(String(seasonNumber))}`
+    ),
+
+  getOnlineMovieVariants: (
+    mediaType: OnlineMovieMediaType,
+    tmdbId: number
+  ): Promise<{
+    configured: boolean;
+    defaultSubjectId: string | null;
+    defaultLanguage: string | null;
+    variants: Array<{ language: string; subjectId?: string; detailPath?: string }>;
+    languages: string[];
+    error: string | null;
+  }> =>
+    request(`/movies/${encodeURIComponent(mediaType)}/${encodeURIComponent(String(tmdbId))}/variants`),
+
+  getOnlineMovieSources: (
+    mediaType: OnlineMovieMediaType,
+    tmdbId: number,
+    params?: { season?: number; episode?: number; progress?: number; includeNetmirror?: boolean }
+  ): Promise<ResolvedMovieSourcesBundle> => {
+    const qs = new URLSearchParams();
+    if (params?.season !== undefined) qs.set('season', String(params.season));
+    if (params?.episode !== undefined) qs.set('episode', String(params.episode));
+    if (params?.progress !== undefined) qs.set('progress', String(params.progress));
+    if (params?.includeNetmirror) qs.set('includeNetmirror', 'true');
+    const tail = qs.toString() ? `?${qs.toString()}` : '';
+    return request(
+      `/movies/${encodeURIComponent(mediaType)}/${encodeURIComponent(String(tmdbId))}/sources${tail}`
+    );
+  },
+
+  getRoomOnlineMovie: (
+    code: string
+  ): Promise<{ roomCode: string; onlineMovieSync: OnlineMovieSyncState | null }> =>
+    request(`/rooms/${encodeURIComponent(normalizeRoomCode(code))}/online-movies`),
+
+  selectRoomOnlineMovie: (
+    code: string,
+    payload: {
+      mediaType: OnlineMovieMediaType;
+      tmdbId: number;
+      seasonNumber?: number | null;
+      episodeNumber?: number | null;
+      providerId?: string | null;
+      progressSeconds?: number;
+      language?: string;
+    }
+  ): Promise<RoomSummary> =>
+    request(`/rooms/${encodeURIComponent(normalizeRoomCode(code))}/online-movies/select`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  clearRoomOnlineMovie: (code: string): Promise<RoomSummary> =>
+    request(`/rooms/${encodeURIComponent(normalizeRoomCode(code))}/online-movies`, {
+      method: 'DELETE',
+    }),
+  getRoomNetMirrorSync: (
+    code: string
+  ): Promise<{ roomCode: string; netmirrorSync: NetMirrorRoomSyncState | null }> =>
+    request(`/rooms/${encodeURIComponent(normalizeRoomCode(code))}/netmirror-sync`),
+  setRoomNetMirrorSync: (
+    code: string,
+    payload: { url: string; title?: string; hasVideoControl?: boolean }
+  ): Promise<RoomSummary> =>
+    request(`/rooms/${encodeURIComponent(normalizeRoomCode(code))}/netmirror-sync`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  clearRoomNetMirrorSync: (code: string): Promise<RoomSummary> =>
+    request(`/rooms/${encodeURIComponent(normalizeRoomCode(code))}/netmirror-sync`, {
+      method: 'DELETE',
     }),
   deleteRoomChatMessage: (
     code: string,

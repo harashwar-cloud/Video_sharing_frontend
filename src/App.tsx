@@ -3,6 +3,8 @@ import { BrowserRouter as Router, Routes, Route, Navigate, useLocation, Link } f
 import { MotionConfig } from 'framer-motion';
 import { ShieldAlert } from 'lucide-react';
 import { MediaPlaybackProvider } from './context/MediaPlaybackContext';
+import { DesktopDeepLinkHandler } from './components/vidsrc/DesktopDeepLinkHandler';
+import { isMovbeeDesktopApp } from './lib/desktopBridge';
 import { ThemeModeProvider } from './context/ThemeContext';
 import { api, getToken, setAuthData } from './services/api';
 import { sanitizeRedirectPath } from './utils/roomAccess.ts';
@@ -43,6 +45,13 @@ const ImportSourcePage = lazyNamed(() => import('./views/ImportSourcePage'), 'Im
 const AdminDashboardPage = lazyNamed(() => import('./views/AdminDashboardPage'), 'AdminDashboardPage');
 const ProfilePage = lazyNamed(() => import('./views/ProfilePage'), 'ProfilePage');
 const Room = lazyNamed(() => import('./views/Room'), 'Room');
+const VidSrcHomePage = lazyNamed(() => import('./views/vidsrc/VidSrcHomePage'), 'VidSrcHomePage');
+const VidSrcMovieDetailPage = lazyNamed(() => import('./views/vidsrc/VidSrcMovieDetailPage'), 'VidSrcMovieDetailPage');
+const VidSrcTvDetailPage = lazyNamed(() => import('./views/vidsrc/VidSrcTvDetailPage'), 'VidSrcTvDetailPage');
+const VidSrcWatchPage = lazyNamed(() => import('./views/vidsrc/VidSrcWatchPage'), 'VidSrcWatchPage');
+const VidSrcSearchPage = lazyNamed(() => import('./views/vidsrc/VidSrcSearchPage'), 'VidSrcSearchPage');
+const SettingsPage = lazyNamed(() => import('./views/vidsrc/SettingsPage'), 'SettingsPage');
+import { SettingsProvider } from './context/SettingsContext';
 
 const RouteFallback = () => (
   <div className="min-h-screen bg-[var(--mb-bg-canvas)] text-[var(--mb-text-muted)] flex items-center justify-center p-6 text-sm">
@@ -64,12 +73,13 @@ const ScrollToTop = () => {
 const ProtectedRoute = ({ children }: { children: React.ReactNode }) => {
   const location = useLocation();
   const token = getToken();
+  const fallbackRoute = isMovbeeDesktopApp() ? '/movies?server=2' : '/dashboard';
   if (!token) {
     const safeTarget = sanitizeRedirectPath(location.pathname, '');
     const loginUrl = safeTarget
       ? `/login?redirect=${encodeURIComponent(safeTarget)}`
       : '/login';
-    return <Navigate to={loginUrl} state={{ from: safeTarget || '/dashboard' }} replace />;
+    return <Navigate to={loginUrl} state={{ from: safeTarget || fallbackRoute }} replace />;
   }
   return <>{children}</>;
 };
@@ -143,13 +153,38 @@ const TeamRoute = ({ children }: { children: React.ReactNode }) => {
 };
 
 function App() {
+  const isDesktop = isMovbeeDesktopApp();
+
   return (
     <ThemeModeProvider>
+      <SettingsProvider>
       <MotionConfig reducedMotion="user">
         <MediaPlaybackProvider>
         <Router>
           <ScrollToTop />
+          <DesktopDeepLinkHandler />
           <Suspense fallback={<RouteFallback />}>
+            {isDesktop ? (
+              <Routes>
+                <Route path="/" element={<Navigate to="/movies?server=2" replace />} />
+                <Route path="/login" element={<Login />} />
+                <Route
+                  path="/room/:code"
+                  element={
+                    <ProtectedRoute>
+                      <Room />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route path="/movies" element={<VidSrcHomePage />} />
+                <Route path="/watch/movie/:id" element={<VidSrcWatchPage mode="movie" />} />
+                <Route
+                  path="/watch/tv/:id/:season/:episode"
+                  element={<VidSrcWatchPage mode="tv" />}
+                />
+                <Route path="*" element={<Navigate to="/movies?server=2" replace />} />
+              </Routes>
+            ) : (
             <Routes>
             {/* Root opens Home workspace (redirects to Login when signed out) */}
             <Route path="/" element={<Navigate to="/dashboard" replace />} />
@@ -245,13 +280,27 @@ function App() {
               }
             />
 
+            {/* VidSrc Online Movies & Streaming Catalog Routes */}
+            <Route path="/movies" element={<VidSrcHomePage />} />
+            <Route path="/movie/:id" element={<VidSrcMovieDetailPage />} />
+            <Route path="/tv/:id" element={<VidSrcTvDetailPage />} />
+            <Route path="/watch/movie/:id" element={<VidSrcWatchPage mode="movie" />} />
+            <Route
+              path="/watch/tv/:id/:season/:episode"
+              element={<VidSrcWatchPage mode="tv" />}
+            />
+            <Route path="/search" element={<VidSrcSearchPage />} />
+            <Route path="/settings" element={<SettingsPage />} />
+
             {/* Fallback Route */}
             <Route path="*" element={<Navigate to="/dashboard" replace />} />
             </Routes>
+            )}
           </Suspense>
         </Router>
       </MediaPlaybackProvider>
     </MotionConfig>
+    </SettingsProvider>
     </ThemeModeProvider>
   );
 }
