@@ -1,6 +1,8 @@
 export const NETMIRROR_EXTERNAL_URL = 'https://netmirror.mov/';
 export const DEFAULT_DESKTOP_DOWNLOAD_URL =
   'https://github.com/movbeeofficial/movbee/releases/latest/download/Movbee-Desktop-Setup.exe';
+export const DEFAULT_MOBILE_DOWNLOAD_URL =
+  'https://github.com/movbeeofficial/movbee/releases/latest/download/Movbee-Mobile.apk';
 export const DESKTOP_PROTOCOL_SCHEME = 'movbee:';
 const PENDING_ROOM_GRANT_PREFIX = 'movbee_desktop_room_grant_';
 
@@ -156,8 +158,40 @@ export function getMovbeeDesktopBridge(): MovbeeDesktopBridge | null {
   return bridge;
 }
 
+export type ClientDevicePlatform = 'android' | 'ios' | 'desktop';
+
+export function detectClientPlatform(
+  userAgent?: string,
+  maxTouchPoints?: number
+): ClientDevicePlatform {
+  const ua =
+    userAgent !== undefined
+      ? userAgent
+      : typeof navigator !== 'undefined'
+        ? navigator.userAgent || ''
+        : '';
+  const touchPoints =
+    maxTouchPoints !== undefined
+      ? maxTouchPoints
+      : typeof navigator !== 'undefined'
+        ? Number(navigator.maxTouchPoints || 0)
+        : 0;
+
+  if (/android/i.test(ua)) {
+    return 'android';
+  }
+  if (/iphone|ipad|ipod/i.test(ua) || (/macintosh/i.test(ua) && touchPoints > 1)) {
+    return 'ios';
+  }
+  return 'desktop';
+}
+
 export function isMovbeeDesktopApp(): boolean {
   return getMovbeeDesktopBridge() !== null;
+}
+
+export function isAndroidApp(): boolean {
+  return getMovbeeDesktopBridge()?.platform === 'android';
 }
 
 export function resolveInitialServerSelection(search?: string): 'server1' | 'server2' {
@@ -361,6 +395,22 @@ export function sanitizeDesktopDownloadUrl(rawUrl?: string | null): string {
     // Fallback to default public desktop release page.
   }
   return DEFAULT_DESKTOP_DOWNLOAD_URL;
+}
+
+export function sanitizeMobileDownloadUrl(rawUrl?: string | null): string {
+  const candidate = (rawUrl || '').trim();
+  if (!candidate || /[\r\n\t]/.test(candidate)) {
+    return DEFAULT_MOBILE_DOWNLOAD_URL;
+  }
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol === 'https:' && !parsed.username && !parsed.password) {
+      return parsed.toString();
+    }
+  } catch {
+    // Fallback to default public mobile APK release URL.
+  }
+  return DEFAULT_MOBILE_DOWNLOAD_URL;
 }
 
 /**

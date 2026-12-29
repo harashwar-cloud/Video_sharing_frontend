@@ -16,14 +16,17 @@ import {
 } from '../electron/security.ts';
 import {
   DEFAULT_DESKTOP_DOWNLOAD_URL,
+  DEFAULT_MOBILE_DOWNLOAD_URL,
   NETMIRROR_EXTERNAL_URL,
   buildDesktopHandoffTargetPath,
   buildDesktopProtocolUrl,
   consumePendingRoomHandoffGrant,
+  detectClientPlatform,
   mergeNetMirrorSyncSignal,
   peekPendingRoomHandoffGrant,
   resolveInitialServerSelection,
   sanitizeDesktopDownloadUrl,
+  sanitizeMobileDownloadUrl,
   sanitizeNetMirrorEmbedOrigin,
   sanitizeNetMirrorExternalHref,
   savePendingRoomHandoffGrant,
@@ -88,8 +91,8 @@ test('Frontend desktopBridge sanitizers validate VITE_NETMIRROR_EMBED_ORIGIN and
   assert.equal(sanitizeDesktopDownloadUrl('javascript:alert(1)'), DEFAULT_DESKTOP_DOWNLOAD_URL);
   assert.equal(sanitizeDesktopDownloadUrl('http://insecure.example.com/setup.exe'), DEFAULT_DESKTOP_DOWNLOAD_URL);
   assert.equal(
-    sanitizeDesktopDownloadUrl('https://github.com/harashwar-cloud/Video_sharing_frontend/releases/latest'),
-    'https://github.com/harashwar-cloud/Video_sharing_frontend/releases/latest'
+    sanitizeDesktopDownloadUrl('https://github.com/movbeeofficial/movbee/releases/latest'),
+    'https://github.com/movbeeofficial/movbee/releases/latest'
   );
 
   assert.equal(
@@ -145,6 +148,34 @@ test('Electron shell and NetMirrorEmbedView preserve security posture and inline
   assert.ok(componentSrc.includes('Open in new tab'));
   assert.ok(componentSrc.includes('Download Movbee Desktop'));
   assert.ok(componentSrc.includes('netmirror-download-desktop-app'));
+  assert.equal(
+    DEFAULT_MOBILE_DOWNLOAD_URL,
+    'https://github.com/movbeeofficial/movbee/releases/latest/download/Movbee-Mobile.apk'
+  );
+  assert.equal(sanitizeMobileDownloadUrl(''), DEFAULT_MOBILE_DOWNLOAD_URL);
+  assert.equal(sanitizeMobileDownloadUrl('http://evil.com/app.apk'), DEFAULT_MOBILE_DOWNLOAD_URL);
+  assert.equal(sanitizeMobileDownloadUrl('https://github.com/movbeeofficial/movbee/releases/latest/download/Movbee-Mobile.apk'), DEFAULT_MOBILE_DOWNLOAD_URL);
+
+  assert.equal(
+    detectClientPlatform('Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Mobile Safari/537.36', 5),
+    'android'
+  );
+  assert.equal(
+    detectClientPlatform('Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15', 5),
+    'ios'
+  );
+  assert.equal(
+    detectClientPlatform('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15', 5),
+    'ios'
+  );
+  assert.equal(
+    detectClientPlatform('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36', 0),
+    'desktop'
+  );
+  assert.ok(componentSrc.includes('Download Movbee Mobile (.apk)'));
+  assert.ok(componentSrc.includes('Movbee-Mobile.apk'));
+  assert.ok(componentSrc.includes('Movbee Mobile is not installed on this device'));
+  assert.ok(componentSrc.includes("desktop?.platform === 'android'"));
   assert.equal(
     DEFAULT_DESKTOP_DOWNLOAD_URL,
     'https://github.com/movbeeofficial/movbee/releases/latest/download/Movbee-Desktop-Setup.exe'

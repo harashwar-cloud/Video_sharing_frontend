@@ -22,6 +22,7 @@ import {
   Server,
   ShieldAlert,
   ShieldCheck,
+  Smartphone,
 } from 'lucide-react';
 import { Button, StatusBadge } from '../ui';
 import { api, getToken, type RoomSummary } from '../../services/api';
@@ -30,9 +31,11 @@ import {
   NETMIRROR_EXTERNAL_URL,
   buildDesktopHandoffTargetPath,
   buildDesktopProtocolUrl,
+  detectClientPlatform,
   getMovbeeDesktopBridge,
   openNetMirrorExternally,
   sanitizeDesktopDownloadUrl,
+  sanitizeMobileDownloadUrl,
   sanitizeNetMirrorEmbedOrigin,
   type DesktopExtensionStatus,
   type DesktopMediaStatus,
@@ -152,12 +155,26 @@ export const NetMirrorEmbedView: React.FC<NetMirrorEmbedViewProps> = ({
   className = '',
 }) => {
   const desktop = getMovbeeDesktopBridge();
+  const isAndroidRuntime = desktop?.platform === 'android';
+  const clientPlatform = detectClientPlatform();
+  const isMobileBrowser = !desktop && (clientPlatform === 'android' || clientPlatform === 'ios');
   const configuredWebOrigin = sanitizeNetMirrorEmbedOrigin(
     import.meta.env?.VITE_NETMIRROR_EMBED_ORIGIN
   );
   const desktopDownloadUrl = sanitizeDesktopDownloadUrl(
     import.meta.env?.VITE_DESKTOP_DOWNLOAD_URL
   );
+  const mobileDownloadUrl = sanitizeMobileDownloadUrl(
+    import.meta.env?.VITE_MOBILE_DOWNLOAD_URL
+  );
+  const activeDownloadUrl = isMobileBrowser ? mobileDownloadUrl : desktopDownloadUrl;
+  const activeDownloadFilename = isMobileBrowser
+    ? 'Movbee-Mobile.apk'
+    : 'Movbee-Desktop-Setup.exe';
+  const activeDownloadLabel = isMobileBrowser
+    ? 'Download Movbee Mobile (.apk)'
+    : 'Download Movbee Desktop';
+  const activeAppDisplayName = isMobileBrowser ? 'Movbee Mobile' : 'Movbee Desktop';
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -1094,7 +1111,11 @@ export const NetMirrorEmbedView: React.FC<NetMirrorEmbedViewProps> = ({
             </span>
           ) : (
             <span className="text-xs text-[var(--mb-text-muted)]">
-              {configuredWebOrigin ? configuredWebOrigin : 'Movbee Desktop App'}
+              {configuredWebOrigin
+                ? configuredWebOrigin
+                : isMobileBrowser
+                  ? 'Movbee Mobile App'
+                  : 'Movbee Desktop App'}
             </span>
           )}
         </div>
@@ -1143,7 +1164,7 @@ export const NetMirrorEmbedView: React.FC<NetMirrorEmbedViewProps> = ({
             </>
           )}
 
-          {desktop && extensionStatus && (
+          {desktop && !isAndroidRuntime && extensionStatus && (
             <span data-testid="netmirror-extension-badge" className="inline-flex">
               <StatusBadge tone={extensionStatus.loaded ? 'success' : 'warning'}>
                 {extensionStatus.loaded ? (
@@ -1203,8 +1224,8 @@ export const NetMirrorEmbedView: React.FC<NetMirrorEmbedViewProps> = ({
       </div>
       )}
 
-      {/* Desktop Extension Missing / Link Strip */}
-      {!anyFullscreen && desktop && extensionStatus && !extensionStatus.loaded && (
+      {/* Desktop Extension Missing / Link Strip (Desktop Electron only; Android WebView plays natively) */}
+      {!anyFullscreen && desktop && !isAndroidRuntime && extensionStatus && !extensionStatus.loaded && (
         <div
           data-testid="netmirror-extension-banner"
           className="px-3.5 py-2 border-b border-amber-500/30 bg-amber-500/10 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-200"
@@ -1431,7 +1452,9 @@ export const NetMirrorEmbedView: React.FC<NetMirrorEmbedViewProps> = ({
           anyFullscreen
             ? 'flex-1 min-h-0 h-full w-full'
             : desktop
-              ? 'h-[calc(100dvh-185px)] min-h-[460px]'
+              ? isAndroidRuntime
+                ? 'h-[60dvh] min-h-[320px]'
+                : 'h-[calc(100dvh-185px)] min-h-[460px]'
               : 'aspect-video max-h-[72vh] min-h-[420px]'
         }`}
       >
@@ -1515,33 +1538,51 @@ export const NetMirrorEmbedView: React.FC<NetMirrorEmbedViewProps> = ({
             />
           </>
         ) : (() => {
-          const isDirectInstallerDownload = desktopDownloadUrl.toLowerCase().endsWith('.exe');
+          const isDirectInstallerDownload = /\.(?:exe|apk)$/i.test(activeDownloadUrl);
+          const DeviceIcon = isMobileBrowser ? Smartphone : Monitor;
           return (
             <div
               data-testid="netmirror-blocked-fallback"
               className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-[var(--mb-bg-surface)] space-y-4 overflow-y-auto"
             >
               <div className="w-12 h-12 rounded-2xl bg-[var(--mb-bg-elevated)] border border-[var(--mb-border-subtle)] flex items-center justify-center text-[var(--mb-accent-primary)]">
-                <AppWindow className="w-6 h-6" aria-hidden="true" />
+                {isMobileBrowser ? (
+                  <Smartphone className="w-6 h-6" aria-hidden="true" />
+                ) : (
+                  <AppWindow className="w-6 h-6" aria-hidden="true" />
+                )}
               </div>
               <div className="space-y-1.5 max-w-lg">
                 <h3 className="text-base font-semibold text-[var(--mb-text-primary)]">
                   {desktopNotDetected
-                    ? 'Movbee Desktop is not installed on this PC'
-                    : 'Open application in your PC to continue'}
+                    ? isMobileBrowser
+                      ? 'Movbee Mobile is not installed on this device'
+                      : 'Movbee Desktop is not installed on this PC'
+                    : isMobileBrowser
+                      ? 'Open Movbee Mobile app to continue'
+                      : 'Open application in your PC to continue'}
                 </h3>
                 <p className="text-xs text-[var(--mb-text-secondary)] leading-relaxed">
                   {desktopNotDetected
                     ? roomCode
-                      ? 'Download and install Movbee Desktop once for Windows, then reopen Server 2 to join this Watch Room automatically.'
-                      : 'Download and install Movbee Desktop once for Windows to open Server 2 directly with your account signed in.'
+                      ? isMobileBrowser
+                        ? 'Download and install Movbee Mobile (.apk) once for Android, then reopen Server 2 to join this Watch Room automatically.'
+                        : 'Download and install Movbee Desktop once for Windows, then reopen Server 2 to join this Watch Room automatically.'
+                      : isMobileBrowser
+                        ? 'Download and install Movbee Mobile (.apk) once for Android to open Server 2 directly with your account signed in.'
+                        : 'Download and install Movbee Desktop once for Windows to open Server 2 directly with your account signed in.'
                     : roomCode
-                    ? 'Server 2 opens directly inside Movbee Desktop on your PC with your account signed in and connects you to this Watch Room for synchronized playback.'
-                    : 'Click Open Application to launch Movbee Desktop if installed, or download the Windows installer in one click below.'}
+                    ? `Server 2 opens directly inside ${activeAppDisplayName} with your account signed in and connects you to this Watch Room for synchronized playback.`
+                    : `Click Open Application to launch ${activeAppDisplayName} if installed, or download the ${isMobileBrowser ? 'Android APK' : 'Windows installer'} in one click below.`}
                 </p>
+                {isMobileBrowser && clientPlatform === 'ios' && (
+                  <p className="text-[11px] text-amber-400">
+                    The downloadable installer package (.apk) targets Android devices.
+                  </p>
+                )}
                 {roomCode && (
                   <p className="text-[11px] text-[var(--mb-text-muted)]">
-                    Keep this browser tab open until Movbee Desktop joins the room so the host session stays active.
+                    Keep this browser tab open until {activeAppDisplayName} joins the room so the host session stays active.
                   </p>
                 )}
               </div>
@@ -1559,15 +1600,15 @@ export const NetMirrorEmbedView: React.FC<NetMirrorEmbedViewProps> = ({
                 {desktopNotDetected ? (
                   <>
                     <a
-                      href={desktopDownloadUrl}
-                      download={isDirectInstallerDownload ? 'Movbee-Desktop-Setup.exe' : undefined}
+                      href={activeDownloadUrl}
+                      download={isDirectInstallerDownload ? activeDownloadFilename : undefined}
                       target={isDirectInstallerDownload ? undefined : '_blank'}
                       rel="noopener noreferrer"
                       data-testid="netmirror-download-desktop-app"
                       className="inline-flex items-center justify-center gap-1.5 min-h-[34px] px-3.5 py-1.5 text-xs font-medium rounded-[10px] bg-[var(--mb-accent-primary)] hover:bg-[var(--mb-accent-primary-hover)] text-[var(--mb-text-on-accent)] border border-transparent transition-colors"
                     >
                       <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Download Movbee Desktop</span>
+                      <span>{activeDownloadLabel}</span>
                     </a>
                     <Button
                       type="button"
@@ -1580,13 +1621,13 @@ export const NetMirrorEmbedView: React.FC<NetMirrorEmbedViewProps> = ({
                       {isLaunchingDesktop || isCheckingDesktopApp ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
                       ) : (
-                        <Monitor className="w-3.5 h-3.5" aria-hidden="true" />
+                        <DeviceIcon className="w-3.5 h-3.5" aria-hidden="true" />
                       )}
                       <span>
                         {isLaunchingDesktop
                           ? 'Preparing handoff...'
                           : isCheckingDesktopApp
-                          ? 'Checking Movbee Desktop...'
+                          ? `Checking ${activeAppDisplayName}...`
                           : 'Retry Open Application'}
                       </span>
                     </Button>
@@ -1604,26 +1645,26 @@ export const NetMirrorEmbedView: React.FC<NetMirrorEmbedViewProps> = ({
                       {isLaunchingDesktop || isCheckingDesktopApp ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
                       ) : (
-                        <Monitor className="w-3.5 h-3.5" aria-hidden="true" />
+                        <DeviceIcon className="w-3.5 h-3.5" aria-hidden="true" />
                       )}
                       <span>
                         {isLaunchingDesktop
                           ? 'Preparing handoff...'
                           : isCheckingDesktopApp
-                          ? 'Checking Movbee Desktop...'
+                          ? `Checking ${activeAppDisplayName}...`
                           : 'Open Application'}
                       </span>
                     </Button>
                     <a
-                      href={desktopDownloadUrl}
-                      download={isDirectInstallerDownload ? 'Movbee-Desktop-Setup.exe' : undefined}
+                      href={activeDownloadUrl}
+                      download={isDirectInstallerDownload ? activeDownloadFilename : undefined}
                       target={isDirectInstallerDownload ? undefined : '_blank'}
                       rel="noopener noreferrer"
                       data-testid="netmirror-download-desktop-app"
                       className="inline-flex items-center justify-center gap-1.5 min-h-[34px] px-3 py-1.5 text-xs font-medium rounded-[10px] bg-[var(--mb-bg-elevated)] hover:bg-[var(--mb-bg-surface)] text-[var(--mb-text-primary)] border border-[var(--mb-border-default)] transition-colors"
                     >
                       <Download className="w-3.5 h-3.5 text-[var(--mb-accent-primary)]" aria-hidden="true" />
-                      <span>Download Movbee Desktop</span>
+                      <span>{activeDownloadLabel}</span>
                     </a>
                   </>
                 )}
@@ -1656,10 +1697,10 @@ export const NetMirrorEmbedView: React.FC<NetMirrorEmbedViewProps> = ({
                   className="max-w-md rounded-xl border border-[var(--mb-border-default)] bg-[var(--mb-bg-elevated)] px-3.5 py-2.5 text-left space-y-1.5"
                 >
                   <p className="text-xs font-semibold text-[var(--mb-text-primary)]">
-                    Already installed Movbee Desktop?
+                    Already installed {activeAppDisplayName}?
                   </p>
                   <p className="text-[11px] text-[var(--mb-text-secondary)]">
-                    Finish installing Movbee-Desktop-Setup.exe if you just downloaded it, then click Retry Open Application.
+                    Finish installing {activeDownloadFilename} if you just downloaded it, then click Retry Open Application.
                   </p>
                   {pendingDeepLink && (
                     <a
@@ -1667,13 +1708,13 @@ export const NetMirrorEmbedView: React.FC<NetMirrorEmbedViewProps> = ({
                       className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--mb-accent-primary)] hover:underline pt-0.5"
                     >
                       <ExternalLink className="w-3 h-3" aria-hidden="true" />
-                      <span>Launch Movbee Desktop link</span>
+                      <span>Launch {activeAppDisplayName} link</span>
                     </a>
                   )}
                 </div>
               ) : (
                 <p className="text-[11px] text-[var(--mb-text-muted)] max-w-md">
-                  First time on Windows? Click <span className="text-[var(--mb-text-secondary)] font-medium">Download Movbee Desktop</span> to install in one step, then use <span className="text-[var(--mb-text-secondary)] font-medium">Open Application</span>.
+                  First time on {isMobileBrowser ? 'Android' : 'Windows'}? Click <span className="text-[var(--mb-text-secondary)] font-medium">{activeDownloadLabel}</span> to install in one step, then use <span className="text-[var(--mb-text-secondary)] font-medium">Open Application</span>.
                 </p>
               )}
             </div>
