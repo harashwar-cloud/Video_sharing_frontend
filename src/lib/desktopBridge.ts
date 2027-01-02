@@ -60,6 +60,7 @@ export interface NetMirrorRoomSyncState {
   updatedAt?: string | null;
   updatedAtMs: number;
   serverTimestamp: number;
+  scheduledStartAt?: number | null;
   revision: number;
   syncSeq: number;
   operationId?: string | null;
@@ -352,6 +353,12 @@ export function mergeNetMirrorSyncSignal(
     updatedAtMs: Number(signal.updatedAtMs || signal.serverTimestamp || Date.now()),
     serverTimestamp:
       typeof signal.serverTimestamp === 'number' ? signal.serverTimestamp : prev?.serverTimestamp ?? Date.now(),
+    scheduledStartAt:
+      typeof signal.scheduledStartAt === 'number' && Number.isFinite(signal.scheduledStartAt)
+        ? signal.scheduledStartAt
+        : signal.scheduledStartAt === null
+          ? null
+          : prev?.scheduledStartAt ?? null,
     revision: nextRevision,
     syncSeq: nextSeq,
     operationId:

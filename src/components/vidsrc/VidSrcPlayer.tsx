@@ -241,7 +241,7 @@ export const VidSrcPlayer: React.FC<VidSrcPlayerProps> = ({
   const applyIframeTarget = useCallback(
     (targetTime: number, shouldPlay: boolean, forceSeek: boolean = false) => {
       if (!iframeRef.current?.contentWindow) return;
-      beginRemoteApply(1500);
+      beginRemoteApply(650);
       const safeTarget = Math.max(0, targetTime);
       const drift = Math.abs(localTimeRef.current - safeTarget);
 
@@ -254,7 +254,7 @@ export const VidSrcPlayer: React.FC<VidSrcPlayerProps> = ({
         autoplayCheckTimerRef.current = null;
       }
 
-      if (forceSeek || drift > 2.2) {
+      if ((forceSeek && drift > 0.5) || drift > 1.2) {
         sendAction(formatVidSrcSeekAction(safeTarget));
         localTimeRef.current = safeTarget;
         setLocalTime(safeTarget);
@@ -272,7 +272,7 @@ export const VidSrcPlayer: React.FC<VidSrcPlayerProps> = ({
             hasReportedPlayingRef.current &&
             !localPlayingRef.current
           ) {
-            beginRemoteApply(1200);
+            beginRemoteApply(800);
             sendAction('mute');
             setAutoplayMutedNotice(true);
             sendAction('play');
@@ -281,7 +281,7 @@ export const VidSrcPlayer: React.FC<VidSrcPlayerProps> = ({
       } else {
         sendAction('pause');
         // VidSrc's seek{N} command emits playing immediately; enforce pause shortly after seeking
-        if (forceSeek || drift > 2.2) {
+        if ((forceSeek && drift > 0.5) || drift > 1.2) {
           pauseFollowupTimerRef.current = setTimeout(() => {
             pauseFollowupTimerRef.current = null;
             const rs = roomSyncRef.current;
@@ -289,7 +289,7 @@ export const VidSrcPlayer: React.FC<VidSrcPlayerProps> = ({
               (rs?.waitStatus && !rs.waitStatus.allReady) || !rs?.syncState.playing
             );
             if (mustStayPaused) {
-              beginRemoteApply(900);
+              beginRemoteApply(650);
               sendAction('pause');
             }
           }, 220);
@@ -613,7 +613,7 @@ export const VidSrcPlayer: React.FC<VidSrcPlayerProps> = ({
         document.visibilityState === 'visible'
       ) {
         const silentMs = Date.now() - lastProgressEventAtRef.current;
-        if (silentMs > 9500) {
+        if (silentMs > 3500) {
           setStalledBuffering(true);
         }
       }
@@ -648,6 +648,7 @@ export const VidSrcPlayer: React.FC<VidSrcPlayerProps> = ({
       updatedAtMs: sync.updatedAtMs,
       clockOffsetMs: roomSync.clockOffsetMs,
       playbackRate: sync.playbackRate,
+      scheduledStartAt: sync.scheduledStartAt ?? null,
     });
 
     const isSeekEvent = sync.lastAction === 'MOVIE_SEEK';
@@ -668,8 +669,20 @@ export const VidSrcPlayer: React.FC<VidSrcPlayerProps> = ({
       return;
     }
 
-    const forceSeek = isSeekEvent || Math.abs(localTimeRef.current - est.targetTime) > 3.0;
-    applyIframeTarget(est.targetTime, Boolean(sync.playing && !waitBlocked), forceSeek);
+    const forceSeek = isSeekEvent || Math.abs(localTimeRef.current - est.targetTime) > 1.2;
+    if (est.waitingForScheduledStart && est.scheduledDelayMs > 0) {
+      applyIframeTarget(est.targetTime, false, forceSeek);
+      if (autoplayCheckTimerRef.current) clearTimeout(autoplayCheckTimerRef.current);
+      autoplayCheckTimerRef.current = setTimeout(() => {
+        autoplayCheckTimerRef.current = null;
+        const rs = roomSyncRef.current;
+        if (rs?.syncState.playing && (!rs.waitStatus || rs.waitStatus.allReady)) {
+          applyIframeTarget(est.targetTime, true, false);
+        }
+      }, est.scheduledDelayMs);
+    } else {
+      applyIframeTarget(est.targetTime, Boolean(sync.playing && !waitBlocked), forceSeek);
+    }
   }, [
     roomSync,
     roomSync?.syncState.revision,
@@ -705,11 +718,12 @@ export const VidSrcPlayer: React.FC<VidSrcPlayerProps> = ({
         updatedAtMs: rs.syncState.updatedAtMs,
         clockOffsetMs: rs.clockOffsetMs,
         playbackRate: rs.syncState.playbackRate,
+        scheduledStartAt: rs.syncState.scheduledStartAt ?? null,
       });
-      if (Math.abs(localTimeRef.current - est.targetTime) > 3.5 || !localPlayingRef.current) {
-        applyIframeTarget(est.targetTime, true, Math.abs(localTimeRef.current - est.targetTime) > 3.5);
+      if (!est.waitingForScheduledStart && (Math.abs(localTimeRef.current - est.targetTime) > 1.25 || !localPlayingRef.current)) {
+        applyIframeTarget(est.targetTime, true, Math.abs(localTimeRef.current - est.targetTime) > 1.25);
       }
-    }, 2500);
+    }, 1000);
     return () => window.clearInterval(id);
   }, [Boolean(roomSync), applyIframeTarget]);
 

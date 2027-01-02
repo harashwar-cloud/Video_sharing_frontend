@@ -193,7 +193,12 @@ export class RoomSocketClient {
               const nowPerf = typeof performance !== 'undefined' ? performance.now() : Date.now();
               const measuredRtt = Math.max(0, nowPerf - pingEntry.sentPerfMs);
               const serverRecv = Number(parsed?.serverRecvMs || parsed?.serverTimestamp);
-              this.updateClockOffsetSample(serverRecv, measuredRtt);
+              const serverSend = Number(parsed?.serverSendMs);
+              const serverMid =
+                Number.isFinite(serverRecv) && Number.isFinite(serverSend) && serverSend >= serverRecv
+                  ? (serverRecv + serverSend) / 2
+                  : serverRecv;
+              this.updateClockOffsetSample(serverMid, measuredRtt);
             }
             return;
           }

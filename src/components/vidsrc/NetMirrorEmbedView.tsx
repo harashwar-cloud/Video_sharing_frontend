@@ -429,27 +429,42 @@ export const NetMirrorEmbedView: React.FC<NetMirrorEmbedViewProps> = ({
         updatedAtMs: sync.updatedAtMs,
         clockOffsetMs,
         playbackRate: sync.playbackRate || 1,
+        scheduledStartAt: sync.scheduledStartAt ?? null,
       });
       const targetTime =
         sync.duration > 0 ? Math.min(calibrated.targetTime, sync.duration) : calibrated.targetTime;
 
-      const targetRate = Number(sync.playbackRate || 1);
-      if (Math.abs(media.playbackRate - targetRate) > 0.05) {
-        await desktop.netmirror.applyMediaCommand({ action: 'rate', playbackRate: targetRate });
-      }
-      const driftSec = Math.abs(media.currentTime - targetTime);
+      const baseRate = Number(sync.playbackRate || 1);
+      const signedDrift = media.currentTime - targetTime;
+      const driftSec = Math.abs(signedDrift);
       const now = Date.now();
+      const shouldPlayNow = Boolean(sync.playing && !calibrated.waitingForScheduledStart);
+
+      // Two-tier drift correction:
+      // 1) Large drift (> 1.2s, or explicit seek > 0.2s): hard seek
+      // 2) Moderate drift (0.25s..1.2s while playing): smooth playbackRate nudge (0.95x / 1.05x)
       if (
         media.readyState >= 1 &&
-        ((forceSeek && driftSec > 0.4) ||
-          (driftSec > (sync.playing ? 1.5 : 0.75) && now - lastViewerSeekAtRef.current >= 1800))
+        ((forceSeek && driftSec > 0.2) ||
+          (driftSec > (shouldPlayNow ? 1.2 : 0.45) && now - lastViewerSeekAtRef.current >= 900))
       ) {
         lastViewerSeekAtRef.current = now;
         await desktop.netmirror.applyMediaCommand({ action: 'seek', currentTime: targetTime });
+        if (Math.abs(media.playbackRate - baseRate) > 0.02) {
+          await desktop.netmirror.applyMediaCommand({ action: 'rate', playbackRate: baseRate });
+        }
+      } else if (shouldPlayNow && media.playing && media.readyState >= 2 && driftSec > 0.25 && driftSec <= 1.2) {
+        const nudgeRate = signedDrift < 0 ? Math.min(2.0, baseRate * 1.05) : Math.max(0.25, baseRate * 0.95);
+        if (Math.abs(media.playbackRate - nudgeRate) > 0.015) {
+          await desktop.netmirror.applyMediaCommand({ action: 'rate', playbackRate: nudgeRate });
+        }
+      } else if (Math.abs(media.playbackRate - baseRate) > 0.02) {
+        await desktop.netmirror.applyMediaCommand({ action: 'rate', playbackRate: baseRate });
       }
-      if (sync.playing && !media.playing) {
+
+      if (shouldPlayNow && !media.playing) {
         await desktop.netmirror.applyMediaCommand({ action: 'play' });
-      } else if (!sync.playing && media.playing) {
+      } else if (!shouldPlayNow && media.playing) {
         await desktop.netmirror.applyMediaCommand({ action: 'pause' });
       }
       setSyncDriftMs(Math.round((media.currentTime - targetTime) * 1000));
@@ -493,7 +508,7 @@ export const NetMirrorEmbedView: React.FC<NetMirrorEmbedViewProps> = ({
       } else if (sync.playing || roomSync.lastSignalAction === 'NETMIRROR_NAVIGATE') {
         lastPausedByWaitRef.current = false;
       }
-      suppressControllerUntilRef.current = Date.now() + 1400;
+      suppressControllerUntilRef.current = Date.now() + 650;
     }
 
     const navKey = `${sync.revision}:${normTargetUrl}`;
@@ -765,7 +780,7 @@ export const NetMirrorEmbedView: React.FC<NetMirrorEmbedViewProps> = ({
                   revision: sync?.revision,
                   operationId: `nm_pause_${now.toString(36)}`,
                 });
-              } else if (prev.found && Math.abs(media.currentTime - expectedTime) > 1.75) {
+              } else if (prev.found && Math.abs(media.currentTime - expectedTime) > 0.9) {
                 currentRoomSync.onSendSync?.({
                   action: 'NETMIRROR_SEEK',
                   currentTime: media.currentTime,
@@ -791,7 +806,7 @@ export const NetMirrorEmbedView: React.FC<NetMirrorEmbedViewProps> = ({
                   revision: sync?.revision,
                   operationId: `nm_rate_${now.toString(36)}`,
                 });
-              } else if (media.playing && now - lastControllerHeartbeatAtRef.current >= 4000) {
+              } else if (media.playing && now - lastControllerHeartbeatAtRef.current >= 2000) {
                 currentRoomSync.onSendSync?.({
                   action: 'NETMIRROR_HEARTBEAT',
                   currentTime: media.currentTime,
@@ -818,7 +833,7 @@ export const NetMirrorEmbedView: React.FC<NetMirrorEmbedViewProps> = ({
 
     const intervalId = window.setInterval(() => {
       void tick();
-    }, 600);
+    }, 250);
 
     return () => {
       cancelled = true;

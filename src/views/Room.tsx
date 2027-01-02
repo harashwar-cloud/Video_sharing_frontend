@@ -854,7 +854,11 @@ export const Room: React.FC = () => {
       const pbState = (joinedRoom as any)?.playbackState;
       const roomDuration = Number((joinedRoom as any)?.currentVideo?.duration || 0);
       if (pbState && typeof pbState.currentTime === 'number') {
-        if (typeof pbState.serverTimestamp === 'number' && pbState.serverTimestamp > 0) {
+        if (
+          typeof pbState.serverTimestamp === 'number' &&
+          pbState.serverTimestamp > 0 &&
+          !((socketClientRef.current?.getRttMs() ?? 0) > 0)
+        ) {
           setClockOffsetMs(Math.round(pbState.serverTimestamp - Date.now()));
         }
         const parsedUpdatedAt =

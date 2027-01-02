@@ -216,6 +216,7 @@ export interface OnlineMovieSyncState {
   updatedAt?: string | null;
   updatedAtMs: number;
   serverTimestamp?: number;
+  scheduledStartAt?: number | null;
   revision: number;
   syncSeq: number;
   operationId?: string | null;
@@ -428,6 +429,12 @@ export function mergeOnlineMovieSyncSignal(
     updatedAtMs: Number(signal.updatedAtMs || signal.serverTimestamp || Date.now()),
     serverTimestamp:
       typeof signal.serverTimestamp === 'number' ? signal.serverTimestamp : prev?.serverTimestamp,
+    scheduledStartAt:
+      typeof signal.scheduledStartAt === 'number' && Number.isFinite(signal.scheduledStartAt)
+        ? signal.scheduledStartAt
+        : signal.scheduledStartAt === null
+          ? null
+          : prev?.scheduledStartAt ?? null,
     revision: nextRevision,
     syncSeq: typeof nextSeq === 'number' ? nextSeq : 1,
     operationId: nextOpId ?? prev?.operationId ?? null,

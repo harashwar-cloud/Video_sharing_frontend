@@ -976,7 +976,7 @@ export class NetMirrorViewController {
       if (typeof cmd.playbackRate === 'number') {
         v.playbackRate = cmd.playbackRate;
       }
-      if (typeof cmd.currentTime === 'number' && Math.abs((v.currentTime || 0) - cmd.currentTime) > 0.35) {
+      if (typeof cmd.currentTime === 'number' && Math.abs((v.currentTime || 0) - cmd.currentTime) > 0.15) {
         try { v.currentTime = cmd.currentTime; } catch {}
       }
       if (cmd.action === 'play') {
