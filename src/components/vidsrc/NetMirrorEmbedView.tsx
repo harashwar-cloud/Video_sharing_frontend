@@ -1673,7 +1673,7 @@ export const NetMirrorEmbedView: React.FC<NetMirrorEmbedViewProps> = ({
               <p className="text-xs text-[var(--mb-text-muted)]">
                 {isObstructed
                   ? 'Desktop browser view paused while modal dialog is open.'
-                  : `Loading ${desktopState.currentUrl || NETMIRROR_EXTERNAL_URL} inside Movbee Desktop...`}
+                  : `Loading ${desktopState.currentUrl || NETMIRROR_EXTERNAL_URL} inside ${isAndroidRuntime ? 'Movbee Mobile' : 'Movbee Desktop'}...`}
               </p>
             </div>
           ) : (
