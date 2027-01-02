@@ -438,7 +438,7 @@ export const NetMirrorEmbedView: React.FC<NetMirrorEmbedViewProps> = ({
       const signedDrift = media.currentTime - targetTime;
       const driftSec = Math.abs(signedDrift);
       const now = Date.now();
-      const shouldPlayNow = Boolean(sync.playing && !calibrated.waitingForScheduledStart);
+      const shouldPlayNow = Boolean(sync.playing);
 
       // Two-tier drift correction:
       // 1) Large drift (> 1.2s, or explicit seek > 0.2s): hard seek
@@ -833,7 +833,7 @@ export const NetMirrorEmbedView: React.FC<NetMirrorEmbedViewProps> = ({
 
     const intervalId = window.setInterval(() => {
       void tick();
-    }, 250);
+    }, 400);
 
     return () => {
       cancelled = true;

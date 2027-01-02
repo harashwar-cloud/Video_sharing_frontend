@@ -670,19 +670,7 @@ export const VidSrcPlayer: React.FC<VidSrcPlayerProps> = ({
     }
 
     const forceSeek = isSeekEvent || Math.abs(localTimeRef.current - est.targetTime) > 1.2;
-    if (est.waitingForScheduledStart && est.scheduledDelayMs > 0) {
-      applyIframeTarget(est.targetTime, false, forceSeek);
-      if (autoplayCheckTimerRef.current) clearTimeout(autoplayCheckTimerRef.current);
-      autoplayCheckTimerRef.current = setTimeout(() => {
-        autoplayCheckTimerRef.current = null;
-        const rs = roomSyncRef.current;
-        if (rs?.syncState.playing && (!rs.waitStatus || rs.waitStatus.allReady)) {
-          applyIframeTarget(est.targetTime, true, false);
-        }
-      }, est.scheduledDelayMs);
-    } else {
-      applyIframeTarget(est.targetTime, Boolean(sync.playing && !waitBlocked), forceSeek);
-    }
+    applyIframeTarget(est.targetTime, Boolean(sync.playing && !waitBlocked), forceSeek);
   }, [
     roomSync,
     roomSync?.syncState.revision,
@@ -720,7 +708,7 @@ export const VidSrcPlayer: React.FC<VidSrcPlayerProps> = ({
         playbackRate: rs.syncState.playbackRate,
         scheduledStartAt: rs.syncState.scheduledStartAt ?? null,
       });
-      if (!est.waitingForScheduledStart && (Math.abs(localTimeRef.current - est.targetTime) > 1.25 || !localPlayingRef.current)) {
+      if (Math.abs(localTimeRef.current - est.targetTime) > 1.25 || !localPlayingRef.current) {
         applyIframeTarget(est.targetTime, true, Math.abs(localTimeRef.current - est.targetTime) > 1.25);
       }
     }, 1000);
